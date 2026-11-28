@@ -18,10 +18,16 @@ Static article-publishing site, served from this repo with GitHub Pages at https
 | my-article.html, my-articles.html | Your articles |
 | space.html, tune.html, worldmap.html | Space, home variant, map |
 
+## Folders
+
+- css/: one stylesheet per page (pages that share the same content share the same files, e.g. index and dailyfeed).
+- js/: the page scripts, named <page>-N.js in the order they load.
+- assets/: images not used by any page.
+- Root: all HTML pages (URLs stay the same), CNAME, and a few images that pages or test pages still load from the root.
+
 ## Other files
 
 - test*.html: experiments and test pages. Not part of the live site, leave as they are.
-- IMG_*.png / *.gif and other images: site images (some are used by pages, some by tests, so they stay where they are for now).
 - CNAME: custom domain.
 
 ## Deploy
