@@ -3,7 +3,7 @@
   let particles=[],animFrame=null;
   function resize(){canvas.width=window.innerWidth;canvas.height=window.innerHeight;}
   window.addEventListener('resize',resize);resize();
-  const COLORS=['#c8a96e','#e8d8a0','#a07840','#d4b86a','#7ab88a','#c97a5a','#8aa0c0','#f0e8d8'];
+  const COLORS=['#acacac','#d6d6d6','#7e7e7e','#b7b7b7','#a0a0a0','#8e8e8e','#9d9d9d','#e9e9e9'];
   function spawnParticles(x,y){
     for(let i=0;i<60;i++){const angle=Math.random()*Math.PI*2,speed=Math.random()*5+2;particles.push({x:x??canvas.width/2,y:y??canvas.height*0.4,vx:Math.cos(angle)*speed,vy:Math.sin(angle)*speed-2.5,size:Math.random()*5+2.5,color:COLORS[Math.floor(Math.random()*COLORS.length)],alpha:1,rotation:Math.random()*Math.PI*2,rotSpeed:(Math.random()-0.5)*0.15,shape:Math.random()>0.5?'rect':'circle'});}
     if(!animFrame)animate();
