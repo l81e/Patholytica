@@ -442,7 +442,7 @@ function revealFeed(){
 function snapToFirstFeedCard(){
   const wrapper=document.getElementById('postsWrapper');
   const firstCard=wrapper.querySelector('.article-card,.mcq-card');
-  if(firstCard)wrapper.scrollTop=firstCard.offsetTop;
+  if(firstCard)window.feedPager.goTo(firstCard,true);
 }
 
 /* ══════════════════════════════════════════════

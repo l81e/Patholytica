@@ -138,3 +138,135 @@
     }
   }, true);
 })();
+
+/* ══════════════════════════════════════════════
+   FEED PAGER
+   The feed no longer uses native scroll-snap or native scrolling on
+   #postsWrapper. The pager is the only thing that sets its position and
+   it remembers the active CARD, not a pixel offset. Anything that
+   changes the layout (cards added or removed, resize, media, keyboard)
+   is followed by putting the wrapper back on the active card.
+
+   Zones: the feed column is split into thirds. In the right third a
+   vertical swipe or wheel moves to the previous/next card. In the left
+   two thirds it scrolls inside the article. Where nothing under the
+   finger can scroll (picker card, end card, short article) any part of
+   the card moves the feed.
+══════════════════════════════════════════════ */
+(function(){
+  const wrapper = document.getElementById('postsWrapper');
+  if(!wrapper) return;
+  const CARD_SEL = '.library-picker-card,.article-card,.mcq-card,.end-feed-card,.skeleton-card';
+  let active = null;
+  let anim = null;
+
+  const cards = () => Array.from(wrapper.children).filter(c => c.matches(CARD_SEL));
+  const top = el => el.offsetTop - wrapper.offsetTop;
+
+  function place(el){
+    if(anim){cancelAnimationFrame(anim);anim=null;}
+    wrapper.scrollTop = top(el);
+  }
+  function setActive(el, instant){
+    if(!el) return;
+    active = el;
+    if(instant){place(el);return;}
+    const from = wrapper.scrollTop, to = top(el);
+    if(Math.abs(to - from) < 2){place(el);return;}
+    if(anim) cancelAnimationFrame(anim);
+    const t0 = performance.now(), dur = 380;
+    const step = now => {
+      const k = Math.min(1, (now - t0) / dur);
+      const e = 1 - Math.pow(1 - k, 3);
+      wrapper.scrollTop = from + (top(el) - from) * e;
+      if(k < 1) anim = requestAnimationFrame(step);
+      else{anim = null;wrapper.scrollTop = top(el);}
+    };
+    anim = requestAnimationFrame(step);
+  }
+  function go(dir){
+    const list = cards();
+    if(!list.length) return;
+    let i = list.indexOf(active);
+    if(i < 0) i = 0;
+    const next = list[Math.max(0, Math.min(list.length - 1, i + dir))];
+    if(next !== active) setActive(next, false);
+  }
+  function realign(){
+    if(anim) return;
+    const list = cards();
+    if(!list.length) return;
+    if(!active || !wrapper.contains(active)) active = list[0];
+    if(Math.abs(wrapper.scrollTop - top(active)) > 1) wrapper.scrollTop = top(active);
+  }
+
+  // Used by the feed code to jump to a card (first article after load).
+  window.feedPager = {goTo: (el, instant) => setActive(el, instant !== false), go: go, realign: realign};
+
+  // Layout changes never move the reader: put the wrapper back on the active card.
+  new MutationObserver(realign).observe(wrapper, {childList: true});
+  new ResizeObserver(realign).observe(wrapper);
+  window.addEventListener('resize', realign);
+  // Anything else that moves the wrapper (focus scrolling, browser quirks) is undone.
+  wrapper.addEventListener('scroll', () => { if(!anim) realign(); }, {passive: true});
+
+  /* zones */
+  function inRightThird(x){
+    const r = wrapper.getBoundingClientRect();
+    return (x - r.left) > r.width * 2 / 3;
+  }
+  function innerScroller(el){
+    while(el && el !== wrapper){
+      if(el.nodeType === 1){
+        const oy = getComputedStyle(el).overflowY;
+        if((oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight + 1) return el;
+      }
+      el = el.parentNode;
+    }
+    return null;
+  }
+  const movesFeed = (x, target) => inRightThird(x) || !innerScroller(target);
+
+  // touch
+  let t = null;
+  wrapper.addEventListener('touchstart', e => {
+    if(e.touches.length !== 1){t = null;return;}
+    const p = e.touches[0];
+    t = {x: p.clientX, y: p.clientY, t: Date.now(), mode: null, feed: movesFeed(p.clientX, e.target)};
+  }, {passive: true});
+  wrapper.addEventListener('touchmove', e => {
+    if(!t) return;
+    const p = e.touches[0], dx = p.clientX - t.x, dy = p.clientY - t.y;
+    if(t.mode === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)){
+      t.mode = (t.feed && Math.abs(dy) > Math.abs(dx)) ? 'feed' : 'native';
+    }
+    if(t.mode === 'feed' && e.cancelable) e.preventDefault();
+  }, {passive: false});
+  wrapper.addEventListener('touchend', e => {
+    if(!t) return;
+    const c = e.changedTouches[0], dy = c.clientY - t.y, dt = Math.max(1, Date.now() - t.t);
+    if(t.mode === 'feed' && (Math.abs(dy) > 50 || (Math.abs(dy) > 20 && Math.abs(dy) / dt > 0.4))) go(dy < 0 ? 1 : -1);
+    t = null;
+  }, {passive: true});
+  wrapper.addEventListener('touchcancel', () => { t = null; }, {passive: true});
+
+  // wheel / trackpad: one card per gesture
+  let wheelLock = 0;
+  wrapper.addEventListener('wheel', e => {
+    if(!movesFeed(e.clientX, e.target)) return;
+    e.preventDefault();
+    const now = Date.now();
+    if(now < wheelLock || Math.abs(e.deltaY) < 4) return;
+    wheelLock = now + 650;
+    go(e.deltaY > 0 ? 1 : -1);
+  }, {passive: false});
+
+  // keyboard
+  document.addEventListener('keydown', e => {
+    if(e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+    const tag = (document.activeElement && document.activeElement.tagName) || '';
+    if(/INPUT|TEXTAREA|SELECT|BUTTON/.test(tag) || (document.activeElement && document.activeElement.isContentEditable)) return;
+    if(e.key === 'ArrowDown' || e.key === 'PageDown'){e.preventDefault();go(1);}
+    else if(e.key === 'ArrowUp' || e.key === 'PageUp'){e.preventDefault();go(-1);}
+  });
+})();
