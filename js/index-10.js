@@ -194,17 +194,16 @@ function createMediaElement(m,forArticleContent=false){
   const d=document.createElement('div');
   if(m.type==='image'){
     const wantsFullScale=/scale/i.test(m.caption||'');
-    if(forArticleContent){d.className='article-full-img-wrap'+(wantsFullScale?' full-scale':'');d.innerHTML=`<img src="${m.url}" alt="${m.caption||''}">${m.caption?`<div class="media-caption">${m.caption}</div>`:''}`;}
-    else{d.className='media-embed';d.innerHTML=`<img src="${m.url}" alt="${m.caption||''}">${m.caption?`<div class="media-caption">${m.caption}</div>`:''}`;}
+    if(forArticleContent){d.className='article-full-img-wrap'+(wantsFullScale?' full-scale':'');d.innerHTML=`<img src="${m.url}" alt="${m.caption||''}" loading="lazy" decoding="async">${m.caption?`<div class="media-caption">${m.caption}</div>`:''}`;}
+    else{d.className='media-embed';d.innerHTML=`<img src="${m.url}" alt="${m.caption||''}" loading="lazy" decoding="async">${m.caption?`<div class="media-caption">${m.caption}</div>`:''}`;}
   }else if(m.type==='youtube'){
-    if(forArticleContent){
-      d.className='article-full-yt-wrap';
-      d.innerHTML=`<iframe src="${m.url}" title="${m.caption||'Video'}" allow="accelerometer;autoplay;clipboard-write;encrypted-media;gyroscope;picture-in-picture" allowfullscreen></iframe>${m.caption?`<div class="media-caption">${m.caption}</div>`:''}`;
-    }else{
-      d.className='media-embed';
-      d.style.cssText='border-radius:10px;overflow:hidden;background:#000;';
-      d.innerHTML=`<iframe src="${m.url}" title="${m.caption||'Video'}" allow="accelerometer;autoplay;clipboard-write;encrypted-media;gyroscope;picture-in-picture" allowfullscreen style="width:100%;aspect-ratio:16/9;border:none;display:block;"></iframe>${m.caption?`<div class="media-caption" style="padding:5px 0 0;">${m.caption}</div>`:''}`;
-    }
+    // Still thumbnail + play control. The real player is only created when tapped (see feed pager).
+    const cap=m.caption?`<div class="media-caption"${forArticleContent?'':' style="padding:5px 0 0;"'}>${m.caption}</div>`:'';
+    const idm=String(m.url||'').match(/(?:embed\/|v=|youtu\.be\/|shorts\/)([A-Za-z0-9_-]{6,})/);
+    const thumb=idm?`<img src="https://i.ytimg.com/vi/${idm[1]}/hqdefault.jpg" alt="" loading="lazy" decoding="async">`:'';
+    const facade=`<div class="yt-facade" data-embed="${m.url}" data-title="${m.caption||'Video'}"${forArticleContent?'':' data-round="1"'}>${thumb}<button type="button" class="yt-play" aria-label="Play video"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button></div>`;
+    if(forArticleContent){d.className='article-full-yt-wrap';d.innerHTML=facade+cap;}
+    else{d.className='media-embed';d.style.cssText='border-radius:10px;overflow:hidden;background:#000;';d.innerHTML=facade+cap;}
   }else if(m.type==='audio'){
     d.className='media-embed';
     const aid='audio_'+Math.random().toString(36).substr(2,9);
@@ -830,7 +829,14 @@ async function incrementView(id){
 }
 
 async function loadCommentCounts(){
-  try{const{data}=await supabase.from('comments').select('article_id');const counts={};(data||[]).forEach(c=>{counts[c.article_id]=(counts[c.article_id]||0)+1;});document.querySelectorAll('.comment-btn').forEach(btn=>{btn.querySelector('.comment-count').textContent=counts[btn.dataset.id]||0;});}catch(e){}
+  try{
+    const btns=[...document.querySelectorAll('.comment-btn')];
+    const ids=[...new Set(btns.map(b=>b.dataset.id).filter(Boolean))];
+    if(!ids.length)return;
+    const{data}=await supabase.from('comments').select('article_id').in('article_id',ids);
+    const counts={};(data||[]).forEach(c=>{counts[c.article_id]=(counts[c.article_id]||0)+1;});
+    btns.forEach(btn=>{btn.querySelector('.comment-count').textContent=counts[btn.dataset.id]||0;});
+  }catch(e){}
 }
 
 /* ══════════════════════════════════════════════

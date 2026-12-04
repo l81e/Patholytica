@@ -199,25 +199,48 @@
   /* Full view carries over: once an article is in full view, the next one opens in full view too. */
   let fullOn = false, carrying = false;
   const isArticle = el => el && el.matches && el.matches('.article-card,.mcq-card');
+  function setFV(c, on){
+    // No transition to watch: the class is applied with transitions off, then they come back after paint.
+    if(c.classList.contains('full-view-mode') === on) return;
+    c.classList.add('fv-instant');
+    c.classList.toggle('full-view-mode', on);
+    if(!on) c.classList.remove('no-select-lp');
+    void c.offsetWidth;
+    requestAnimationFrame(() => requestAnimationFrame(() => c.classList.remove('fv-instant')));
+  }
+  // The card on screen and the two beside it already carry the mode, so a card arrives in full view.
+  function syncFullView(){
+    carrying = true;
+    const list = cards(), ai = list.indexOf(active);
+    list.forEach((c, i) => {
+      if(!isArticle(c)) return;
+      if(c === active) return;
+      const near = ai >= 0 && Math.abs(i - ai) <= 1;
+      setFV(c, fullOn && near);
+    });
+    const footer = document.getElementById('footerBar');
+    if(footer && !(typeof isDesktop==='function' && isDesktop())) footer.classList.toggle('full-view-hidden', fullOn && isArticle(active));
+    setTimeout(() => { carrying = false; }, 0);
+  }
   function carryFullView(el){
     carrying = true;
-    const showing = fullOn && isArticle(el);
-    document.querySelectorAll('.article-card.full-view-mode,.mcq-card.full-view-mode').forEach(c => {
-      if(c !== el || !showing){c.classList.remove('full-view-mode');c.classList.remove('no-select-lp');}
-    });
-    if(showing){el.classList.add('full-view-mode');el.classList.add('no-select-lp');}
-    const footer = document.getElementById('footerBar');
-    if(footer && !(typeof isDesktop==='function' && isDesktop())) footer.classList.toggle('full-view-hidden', showing);
-    setTimeout(() => { carrying = false; }, 0);
+    if(isArticle(el)) setFV(el, fullOn);
+    else if(el) document.querySelectorAll('.article-card.full-view-mode,.mcq-card.full-view-mode').forEach(c => setFV(c, false));
+    carrying = false;
+    syncFullView();
   }
   new MutationObserver(muts => {
     if(carrying) return;
+    let touched = false;
     muts.forEach(m => {
       const c = m.target;
       if(!isArticle(c) || c !== active) return;
       fullOn = c.classList.contains('full-view-mode');
+      touched = true;
     });
+    if(touched) syncFullView();
   }).observe(wrapper, {attributes: true, attributeFilter: ['class'], subtree: true});
+
   function go(dir, v){
     const list = cards();
     if(!list.length) return;
@@ -227,20 +250,32 @@
     const next = list[Math.max(0, Math.min(list.length - 1, i + dir))];
     if(next !== active) setActive(next, false, v);
   }
-  /* Memory: every YouTube embed is a full page. Keep only the ones near the reader loaded;
-     iPhone Safari kills the tab when too many pile up. Far cards keep their box, src is parked. */
+  /* Memory. YouTube embeds are only created on tap (still thumbnail until then) and are torn back
+     down to the thumbnail when the reader is more than 2 cards away. Cards near the reader are
+     marked so the looping emoji animations on the other cards are paused. */
   function trimMedia(){
     const list = cards(), ai = list.indexOf(active);
     if(ai < 0) return;
     list.forEach((c, i) => {
-      const far = Math.abs(i - ai) > 2;
-      c.querySelectorAll('iframe').forEach(f => {
-        const cur = f.getAttribute('src');
-        if(far && cur && cur !== 'about:blank'){f.dataset.parkedSrc = cur;f.setAttribute('src', 'about:blank');}
-        else if(!far && f.dataset.parkedSrc && (!cur || cur === 'about:blank')){f.setAttribute('src', f.dataset.parkedSrc);delete f.dataset.parkedSrc;}
-      });
+      const d = Math.abs(i - ai);
+      c.classList.toggle('pg-near', d <= 1);
+      if(d > 2) c.querySelectorAll('iframe').forEach(f => { if(f._facade) f.replaceWith(f._facade); });
     });
   }
+  wrapper.addEventListener('click', e => {
+    const fa = e.target.closest && e.target.closest('.yt-facade');
+    if(!fa) return;
+    e.preventDefault();
+    const f = document.createElement('iframe');
+    const u = fa.dataset.embed || '';
+    f.src = u + (u.indexOf('?') < 0 ? '?' : '&') + 'autoplay=1';
+    f.title = fa.dataset.title || 'Video';
+    f.allow = 'accelerometer;autoplay;clipboard-write;encrypted-media;gyroscope;picture-in-picture';
+    f.allowFullscreen = true;
+    if(fa.dataset.round) f.style.cssText = 'width:100%;aspect-ratio:16/9;border:none;display:block;';
+    f._facade = fa;
+    fa.replaceWith(f);
+  });
   let dragging = false;
   function fixActive(){
     const list = cards();
@@ -288,20 +323,65 @@
   }
   const movesFeed = (x, target) => inRightThird(x) || !innerScroller(target);
 
-  // touch: the card follows the finger one to one, then finishes from where the finger left it
+  // touch: the card follows the finger one to one, then finishes from where the finger left it.
+  // The zone is decided from where the finger is, not where it started: a drag that begins in the
+  // article and slides into the right third becomes a feed swipe at that moment (once), and a touch
+  // that lands in the right third while an article is still coasting stops the article and pages the feed.
   let t = null;
+  let frozen = [];
+  function freezeScrollers(el){
+    // Setting overflow hidden stops a native scroll (including coasting) on the spot.
+    unfreezeScrollers();
+    // The finger may be on an overlay (action buttons) while the article underneath is coasting,
+    // so stop every inner scroller of the card on screen, not only the ones above the touch target.
+    if(active) active.querySelectorAll('.article-scroll-region,.mcq-scroll-area').forEach(r => {
+      frozen.push([r, r.style.overflowY]);
+      r.style.overflowY = 'hidden';
+    });
+    while(el && el !== wrapper){
+      if(el.nodeType === 1){
+        const oy = getComputedStyle(el).overflowY;
+        if((oy === 'auto' || oy === 'scroll') && !frozen.some(f => f[0] === el)){
+          frozen.push([el, el.style.overflowY]);
+          el.style.overflowY = 'hidden';
+        }
+      }
+      el = el.parentNode;
+    }
+  }
+  function unfreezeScrollers(){
+    frozen.forEach(f => { f[0].style.overflowY = f[1]; });
+    frozen = [];
+  }
+  function startFeedDrag(p){
+    t.mode = 'feed';
+    t.base = wrapper.scrollTop;
+    t.y0 = p.clientY;
+    t.s = [];
+    dragging = true;
+  }
   wrapper.addEventListener('touchstart', e => {
+    unfreezeScrollers();
     if(e.touches.length !== 1){t = null;return;}
     const p = e.touches[0];
     if(anim){cancelAnimationFrame(anim);anim = null;}
-    t = {x: p.clientX, y: p.clientY, mode: null, feed: movesFeed(p.clientX, e.target), base: 0, y0: 0, s: []};
+    t = {x: p.clientX, y: p.clientY, mode: null, feed: movesFeed(p.clientX, e.target), base: 0, y0: 0, s: [], target: e.target};
+    if(inRightThird(p.clientX)) freezeScrollers(e.target);
   }, {passive: true});
   wrapper.addEventListener('touchmove', e => {
     if(!t) return;
     const p = e.touches[0], dx = p.clientX - t.x, dy = p.clientY - t.y;
     if(t.mode === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)){
-      t.mode = (t.feed && Math.abs(dy) > Math.abs(dx)) ? 'feed' : 'native';
-      if(t.mode === 'feed'){t.base = wrapper.scrollTop;t.y0 = p.clientY;dragging = true;}
+      t.vertical = Math.abs(dy) > Math.abs(dx);
+      if(t.feed && t.vertical) startFeedDrag(p);
+      else t.mode = 'native';
+    }
+    // Started in the article, now in the right third, moving vertically: hand over to the feed.
+    if(t.mode === 'native' && !t.handedOver && t.vertical &&
+       (p.clientX - wrapper.getBoundingClientRect().left) > wrapper.clientWidth * 2 / 3 + 12){
+      t.handedOver = true;
+      freezeScrollers(t.target);
+      startFeedDrag(p);
     }
     if(t.mode !== 'feed') return;
     if(e.cancelable) e.preventDefault();
@@ -315,6 +395,7 @@
     if(t.s.length > 6) t.s.shift();
   }, {passive: false});
   function endTouch(cancel){
+    unfreezeScrollers();
     if(!t) return;
     const was = t;
     t = null;
