@@ -770,14 +770,14 @@ async function enrichAndRender(data2,isInitial){
   const{data:mediaData}=await supabase.from('media').select('*').in('article_id',artIds).order('display_order',{ascending:true});
   const newArts=data2.map(a=>{const u=usersData.find(x=>x.firebase_uid===a.firebase_user_id);return{...a,author:u?.username?`@${u.username}`:(u?.full_name||'Anonymous'),authorPfp:u?.pfp||null,authorUsername:u?.username||null,authorSupaUserId:u?.user_id||null,media:(mediaData||[]).filter(m=>m.article_id===a.id)};});
   articles=[...articles,...newArts];
-  renderArticles(isInitial);
+  renderArticles(isInitial,newArts.length);
 }
 
-function renderArticles(isInitial=true){
+function renderArticles(isInitial=true,newCount=LIMIT){
   const wrapper=document.getElementById('postsWrapper');
   if(isInitial){clearSkeletons();wrapper.querySelectorAll('.article-card,.mcq-card').forEach(c=>c.remove());}
   else{const last=wrapper.lastElementChild;if(last?.classList.contains('skeleton-card'))last.remove();}
-  const startIndex=isInitial?0:articles.length-LIMIT;
+  const startIndex=isInitial?0:articles.length-newCount;
   for(let i=startIndex;i<articles.length;i++){
     const a=articles[i];
     const card=isMCQ(a.content)?buildMCQCard(a,i):buildArticleCard(a,i);

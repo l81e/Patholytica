@@ -158,6 +158,7 @@
   if(!wrapper) return;
   const CARD_SEL = '.library-picker-card,.article-card,.mcq-card,.end-feed-card,.skeleton-card';
   let active = null;
+  let activeIdx = 0;
   let anim = null;
 
   const cards = () => Array.from(wrapper.children).filter(c => c.matches(CARD_SEL));
@@ -176,6 +177,7 @@
     const dur = Math.max(110, Math.min(300, dist / speed));
     const t0 = performance.now();
     const step = now => {
+      if(!wrapper.contains(el)){anim = null;fixActive();wrapper.scrollTop = top(active);return;}
       const k = Math.min(1, (now - t0) / dur);
       const e = 1 - Math.pow(1 - k, 2);
       wrapper.scrollTop = from + (top(el) - from) * e;
@@ -187,7 +189,9 @@
   function setActive(el, instant, v){
     if(!el) return;
     active = el;
+    activeIdx = Math.max(0, cards().indexOf(el));
     carryFullView(el);
+    trimMedia();
     if(instant){place(el);return;}
     settle(el, v);
   }
@@ -217,17 +221,43 @@
   function go(dir, v){
     const list = cards();
     if(!list.length) return;
+    fixActive();
     let i = list.indexOf(active);
     if(i < 0) i = 0;
     const next = list[Math.max(0, Math.min(list.length - 1, i + dir))];
     if(next !== active) setActive(next, false, v);
   }
+  /* Memory: every YouTube embed is a full page. Keep only the ones near the reader loaded;
+     iPhone Safari kills the tab when too many pile up. Far cards keep their box, src is parked. */
+  function trimMedia(){
+    const list = cards(), ai = list.indexOf(active);
+    if(ai < 0) return;
+    list.forEach((c, i) => {
+      const far = Math.abs(i - ai) > 2;
+      c.querySelectorAll('iframe').forEach(f => {
+        const cur = f.getAttribute('src');
+        if(far && cur && cur !== 'about:blank'){f.dataset.parkedSrc = cur;f.setAttribute('src', 'about:blank');}
+        else if(!far && f.dataset.parkedSrc && (!cur || cur === 'about:blank')){f.setAttribute('src', f.dataset.parkedSrc);delete f.dataset.parkedSrc;}
+      });
+    });
+  }
   let dragging = false;
+  function fixActive(){
+    const list = cards();
+    if(!list.length) return false;
+    if(!active || !wrapper.contains(active)){
+      active = list[Math.max(0, Math.min(activeIdx, list.length - 1))];
+      carryFullView(active);
+    }
+    activeIdx = Math.max(0, list.indexOf(active));
+    trimMedia();
+    return true;
+  }
   function realign(){
     if(anim || dragging) return;
-    const list = cards();
-    if(!list.length) return;
-    if(!active || !wrapper.contains(active)) active = list[0];
+    // If the active card was removed (e.g. the loading placeholder replaced by real cards), stay at
+    // the same position in the list; never fall back to the first card.
+    if(!fixActive()) return;
     if(Math.abs(wrapper.scrollTop - top(active)) > 1) wrapper.scrollTop = top(active);
   }
 
@@ -290,6 +320,7 @@
     t = null;
     if(was.mode !== 'feed'){return;}
     dragging = false;
+    fixActive();
     let v = 0;
     const s = was.s;
     if(s.length > 1){
@@ -300,11 +331,13 @@
     let i = list.indexOf(active);
     if(i < 0) i = 0;
     const h = wrapper.clientHeight || 1;
-    const off = wrapper.scrollTop - top(active);
+    // How far this gesture moved the feed. Measured from where the finger took over, so grabbing a
+    // card that is still finishing a move continues toward its destination instead of reversing.
+    const dg = wrapper.scrollTop - was.base;
     let target = active;
     if(!cancel){
-      if(off > h * 0.2 || (v > 0.35 && off > 8)) target = list[Math.min(list.length - 1, i + 1)];
-      else if(off < -h * 0.2 || (v < -0.35 && off < -8)) target = list[Math.max(0, i - 1)];
+      if(dg > h * 0.2 || (v > 0.35 && dg > 8)) target = list[Math.min(list.length - 1, i + 1)];
+      else if(dg < -h * 0.2 || (v < -0.35 && dg < -8)) target = list[Math.max(0, i - 1)];
     }
     setActive(target, false, v);
   }
