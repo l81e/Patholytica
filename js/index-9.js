@@ -192,6 +192,7 @@
     activeIdx = Math.max(0, cards().indexOf(el));
     carryFullView(el);
     trimMedia();
+    queueMeta();
     if(instant){place(el);return;}
     settle(el, v);
   }
@@ -296,6 +297,35 @@
     if(Math.abs(wrapper.scrollTop - top(active)) > 1) wrapper.scrollTop = top(active);
   }
 
+  /* Thin header: author and counts of the article on screen. */
+  const meta = document.createElement('div');
+  meta.className = 'feed-meta-bar';
+  wrapper.parentNode.appendChild(meta);
+  function metaPart(cls, icon, text){
+    const sp = document.createElement('span');
+    sp.className = cls;
+    if(icon){const i = document.createElement('i');i.className = 'fas ' + icon;sp.appendChild(i);}
+    sp.appendChild(document.createTextNode(text));
+    return sp;
+  }
+  let metaRaf = 0;
+  function updateMeta(){
+    metaRaf = 0;
+    const c = active;
+    if(!c || !isArticle(c) || !wrapper.contains(c)){meta.classList.remove('on');return;}
+    const q = sel => { const e = c.querySelector(sel); return e ? e.textContent.trim() : ''; };
+    const author = q('.author-name') || 'Anonymous';
+    meta.textContent = '';
+    meta.appendChild(metaPart('fm-author', '', author));
+    meta.appendChild(metaPart('fm-stat', 'fa-eye', q('.stat-item.views span') || '0'));
+    meta.appendChild(metaPart('fm-stat', 'fa-heart', q('.stat-item.likes span') || '0'));
+    meta.appendChild(metaPart('fm-stat', 'fa-comment', q('.comment-count') || '0'));
+    meta.classList.add('on');
+  }
+  function queueMeta(){ if(!metaRaf) metaRaf = requestAnimationFrame(updateMeta); }
+  // counts change when views, likes or comments update; the active card changes on every move
+  new MutationObserver(queueMeta).observe(wrapper, {childList: true, characterData: true, subtree: true});
+
   // Used by the feed code to jump to a card (first article after load).
   window.feedPager = {goTo: (el, instant) => setActive(el, instant !== false), go: go, realign: realign};
 
@@ -335,19 +365,26 @@
     // The finger may be on an overlay (action buttons) while the article underneath is coasting,
     // so stop every inner scroller of the card on screen, not only the ones above the touch target.
     if(active) active.querySelectorAll('.article-scroll-region,.mcq-scroll-area').forEach(r => {
-      frozen.push([r, r.style.overflowY]);
+      frozen.push([r, r.style.overflowY, r.scrollTop]);
       r.style.overflowY = 'hidden';
     });
     while(el && el !== wrapper){
       if(el.nodeType === 1){
         const oy = getComputedStyle(el).overflowY;
         if((oy === 'auto' || oy === 'scroll') && !frozen.some(f => f[0] === el)){
-          frozen.push([el, el.style.overflowY]);
+          frozen.push([el, el.style.overflowY, el.scrollTop]);
           el.style.overflowY = 'hidden';
         }
       }
       el = el.parentNode;
     }
+    // Belt and braces for iOS momentum: hold every frozen scroller at the exact position it had.
+    if(!pinRaf && frozen.length) pinRaf = requestAnimationFrame(pinLoop);
+  }
+  let pinRaf = 0;
+  function pinLoop(){
+    frozen.forEach(f => { if(f[2] !== undefined && f[0].scrollTop !== f[2]) f[0].scrollTop = f[2]; });
+    pinRaf = frozen.length ? requestAnimationFrame(pinLoop) : 0;
   }
   function unfreezeScrollers(){
     frozen.forEach(f => { f[0].style.overflowY = f[1]; });
@@ -360,15 +397,15 @@
     t.s = [];
     dragging = true;
   }
-  wrapper.addEventListener('touchstart', e => {
+  const onTouchStart = e => {
     unfreezeScrollers();
     if(e.touches.length !== 1){t = null;return;}
     const p = e.touches[0];
     if(anim){cancelAnimationFrame(anim);anim = null;}
     t = {x: p.clientX, y: p.clientY, mode: null, feed: movesFeed(p.clientX, e.target), base: 0, y0: 0, s: [], target: e.target};
     if(inRightThird(p.clientX)) freezeScrollers(e.target);
-  }, {passive: true});
-  wrapper.addEventListener('touchmove', e => {
+  };
+  const onTouchMove = e => {
     if(!t) return;
     const p = e.touches[0], dx = p.clientX - t.x, dy = p.clientY - t.y;
     if(t.mode === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)){
@@ -393,7 +430,7 @@
     wrapper.scrollTop = pos;
     t.s.push([performance.now(), p.clientY]);
     if(t.s.length > 6) t.s.shift();
-  }, {passive: false});
+  };
   function endTouch(cancel){
     unfreezeScrollers();
     if(!t) return;
@@ -422,8 +459,49 @@
     }
     setActive(target, false, v);
   }
-  wrapper.addEventListener('touchend', () => endTouch(false), {passive: true});
-  wrapper.addEventListener('touchcancel', () => endTouch(true), {passive: true});
+  const edge = document.createElement('div');
+  edge.className = 'feed-edge-capture';
+  wrapper.parentNode.appendChild(edge);
+  [wrapper, edge].forEach(el => {
+    el.addEventListener('touchstart', onTouchStart, {passive: true});
+    el.addEventListener('touchmove', onTouchMove, {passive: false});
+    el.addEventListener('touchend', () => endTouch(false), {passive: true});
+    el.addEventListener('touchcancel', () => endTouch(true), {passive: true});
+  });
+  /* iOS keeps coasting an article after the finger lifts, and a new touch over it is handed to
+     that scroller. While any article is moving, a transparent layer sits over the right third so a
+     touch there never reaches the article; the article is stopped and the feed follows the finger. */
+  let edgeOn = false, edgeT = 0;
+  function showEdge(){
+    if(edgeOn) return;
+    const r = wrapper.getBoundingClientRect();
+    edge.style.left = (r.left + r.width * 2 / 3) + 'px';
+    edge.style.top = r.top + 'px';
+    edge.style.width = (r.width / 3) + 'px';
+    edge.style.height = r.height + 'px';
+    edge.style.display = 'block';
+    edgeOn = true;
+  }
+  function hideEdge(){
+    if(t){edgeT = setTimeout(hideEdge, 250);return;}
+    edge.style.display = 'none';
+    edgeOn = false;
+  }
+  if('ontouchstart' in window){
+    wrapper.addEventListener('scroll', e => {
+      if(e.target === wrapper) return;
+      showEdge();
+      clearTimeout(edgeT);
+      edgeT = setTimeout(hideEdge, 250);
+    }, true);
+  }
+  // A tap that lands on the layer goes to whatever is underneath.
+  edge.addEventListener('click', e => {
+    edge.style.pointerEvents = 'none';
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    edge.style.pointerEvents = '';
+    if(el && el !== edge && el.click) el.click();
+  });
 
   // wheel / trackpad: one card per gesture
   let wheelLock = 0;
