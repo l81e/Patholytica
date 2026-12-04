@@ -57,7 +57,7 @@
       card.classList.add('no-select-lp');
     }
     const footer = document.getElementById('footerBar');
-    if(footer && !isDesktop()){
+    if(footer && !(typeof isDesktop==='function' && isDesktop())){
       const anyExpanded = !!document.querySelector('.article-card.full-view-mode,.mcq-card.full-view-mode');
       footer.classList.toggle('full-view-hidden', anyExpanded);
     }
@@ -167,33 +167,64 @@
     if(anim){cancelAnimationFrame(anim);anim=null;}
     wrapper.scrollTop = top(el);
   }
-  function setActive(el, instant){
-    if(!el) return;
-    active = el;
-    if(instant){place(el);return;}
-    const from = wrapper.scrollTop, to = top(el);
-    if(Math.abs(to - from) < 2){place(el);return;}
+  function settle(el, v){
+    // Finish a released gesture from where the finger left it, at the speed it was moving.
     if(anim) cancelAnimationFrame(anim);
-    const t0 = performance.now(), dur = 380;
+    const from = wrapper.scrollTop, to = top(el), dist = Math.abs(to - from);
+    if(dist < 2){place(el);return;}
+    const speed = Math.max(Math.abs(v || 0), 0.7);
+    const dur = Math.max(110, Math.min(300, dist / speed));
+    const t0 = performance.now();
     const step = now => {
       const k = Math.min(1, (now - t0) / dur);
-      const e = 1 - Math.pow(1 - k, 3);
+      const e = 1 - Math.pow(1 - k, 2);
       wrapper.scrollTop = from + (top(el) - from) * e;
       if(k < 1) anim = requestAnimationFrame(step);
       else{anim = null;wrapper.scrollTop = top(el);}
     };
     anim = requestAnimationFrame(step);
   }
-  function go(dir){
+  function setActive(el, instant, v){
+    if(!el) return;
+    active = el;
+    carryFullView(el);
+    if(instant){place(el);return;}
+    settle(el, v);
+  }
+
+  /* Full view carries over: once an article is in full view, the next one opens in full view too. */
+  let fullOn = false, carrying = false;
+  const isArticle = el => el && el.matches && el.matches('.article-card,.mcq-card');
+  function carryFullView(el){
+    carrying = true;
+    const showing = fullOn && isArticle(el);
+    document.querySelectorAll('.article-card.full-view-mode,.mcq-card.full-view-mode').forEach(c => {
+      if(c !== el || !showing){c.classList.remove('full-view-mode');c.classList.remove('no-select-lp');}
+    });
+    if(showing){el.classList.add('full-view-mode');el.classList.add('no-select-lp');}
+    const footer = document.getElementById('footerBar');
+    if(footer && !(typeof isDesktop==='function' && isDesktop())) footer.classList.toggle('full-view-hidden', showing);
+    setTimeout(() => { carrying = false; }, 0);
+  }
+  new MutationObserver(muts => {
+    if(carrying) return;
+    muts.forEach(m => {
+      const c = m.target;
+      if(!isArticle(c) || c !== active) return;
+      fullOn = c.classList.contains('full-view-mode');
+    });
+  }).observe(wrapper, {attributes: true, attributeFilter: ['class'], subtree: true});
+  function go(dir, v){
     const list = cards();
     if(!list.length) return;
     let i = list.indexOf(active);
     if(i < 0) i = 0;
     const next = list[Math.max(0, Math.min(list.length - 1, i + dir))];
-    if(next !== active) setActive(next, false);
+    if(next !== active) setActive(next, false, v);
   }
+  let dragging = false;
   function realign(){
-    if(anim) return;
+    if(anim || dragging) return;
     const list = cards();
     if(!list.length) return;
     if(!active || !wrapper.contains(active)) active = list[0];
@@ -208,7 +239,7 @@
   new ResizeObserver(realign).observe(wrapper);
   window.addEventListener('resize', realign);
   // Anything else that moves the wrapper (focus scrolling, browser quirks) is undone.
-  wrapper.addEventListener('scroll', () => { if(!anim) realign(); }, {passive: true});
+  wrapper.addEventListener('scroll', () => { if(!anim && !dragging) realign(); }, {passive: true});
 
   /* zones */
   function inRightThird(x){
@@ -227,28 +258,58 @@
   }
   const movesFeed = (x, target) => inRightThird(x) || !innerScroller(target);
 
-  // touch
+  // touch: the card follows the finger one to one, then finishes from where the finger left it
   let t = null;
   wrapper.addEventListener('touchstart', e => {
     if(e.touches.length !== 1){t = null;return;}
     const p = e.touches[0];
-    t = {x: p.clientX, y: p.clientY, t: Date.now(), mode: null, feed: movesFeed(p.clientX, e.target)};
+    if(anim){cancelAnimationFrame(anim);anim = null;}
+    t = {x: p.clientX, y: p.clientY, mode: null, feed: movesFeed(p.clientX, e.target), base: 0, y0: 0, s: []};
   }, {passive: true});
   wrapper.addEventListener('touchmove', e => {
     if(!t) return;
     const p = e.touches[0], dx = p.clientX - t.x, dy = p.clientY - t.y;
     if(t.mode === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)){
       t.mode = (t.feed && Math.abs(dy) > Math.abs(dx)) ? 'feed' : 'native';
+      if(t.mode === 'feed'){t.base = wrapper.scrollTop;t.y0 = p.clientY;dragging = true;}
     }
-    if(t.mode === 'feed' && e.cancelable) e.preventDefault();
+    if(t.mode !== 'feed') return;
+    if(e.cancelable) e.preventDefault();
+    const list = cards();
+    const min = list.length ? top(list[0]) : 0, max = list.length ? top(list[list.length - 1]) : 0;
+    let pos = t.base - (p.clientY - t.y0);
+    if(pos < min) pos = min - (min - pos) * 0.3;
+    if(pos > max) pos = max + (pos - max) * 0.3;
+    wrapper.scrollTop = pos;
+    t.s.push([performance.now(), p.clientY]);
+    if(t.s.length > 6) t.s.shift();
   }, {passive: false});
-  wrapper.addEventListener('touchend', e => {
+  function endTouch(cancel){
     if(!t) return;
-    const c = e.changedTouches[0], dy = c.clientY - t.y, dt = Math.max(1, Date.now() - t.t);
-    if(t.mode === 'feed' && (Math.abs(dy) > 50 || (Math.abs(dy) > 20 && Math.abs(dy) / dt > 0.4))) go(dy < 0 ? 1 : -1);
+    const was = t;
     t = null;
-  }, {passive: true});
-  wrapper.addEventListener('touchcancel', () => { t = null; }, {passive: true});
+    if(was.mode !== 'feed'){return;}
+    dragging = false;
+    let v = 0;
+    const s = was.s;
+    if(s.length > 1){
+      const a = s[0], b = s[s.length - 1];
+      v = -(b[1] - a[1]) / Math.max(1, b[0] - a[0]); // px/ms, positive = toward next card
+    }
+    const list = cards();
+    let i = list.indexOf(active);
+    if(i < 0) i = 0;
+    const h = wrapper.clientHeight || 1;
+    const off = wrapper.scrollTop - top(active);
+    let target = active;
+    if(!cancel){
+      if(off > h * 0.2 || (v > 0.35 && off > 8)) target = list[Math.min(list.length - 1, i + 1)];
+      else if(off < -h * 0.2 || (v < -0.35 && off < -8)) target = list[Math.max(0, i - 1)];
+    }
+    setActive(target, false, v);
+  }
+  wrapper.addEventListener('touchend', () => endTouch(false), {passive: true});
+  wrapper.addEventListener('touchcancel', () => endTouch(true), {passive: true});
 
   // wheel / trackpad: one card per gesture
   let wheelLock = 0;
