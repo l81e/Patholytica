@@ -147,11 +147,11 @@
    changes the layout (cards added or removed, resize, media, keyboard)
    is followed by putting the wrapper back on the active card.
 
-   Zones: the feed column is split into thirds. In the right third a
-   vertical swipe or wheel moves to the previous/next card. In the left
-   two thirds it scrolls inside the article. Where nothing under the
-   finger can scroll (picker card, end card, short article) any part of
-   the card moves the feed.
+   Zones: the left 20% and the right 20% of the feed column, full height,
+   are the article-change bands: a vertical swipe or wheel there moves to
+   the previous/next card. The middle 60% scrolls inside the article.
+   Where nothing under the finger can scroll (picker card, end card,
+   short article) any part of the card moves the feed.
 ══════════════════════════════════════════════ */
 (function(){
   const wrapper = document.getElementById('postsWrapper');
@@ -192,7 +192,6 @@
     activeIdx = Math.max(0, cards().indexOf(el));
     carryFullView(el);
     trimMedia();
-    queueMeta();
     if(instant){place(el);return;}
     settle(el, v);
   }
@@ -297,35 +296,6 @@
     if(Math.abs(wrapper.scrollTop - top(active)) > 1) wrapper.scrollTop = top(active);
   }
 
-  /* Thin header: author and counts of the article on screen. */
-  const meta = document.createElement('div');
-  meta.className = 'feed-meta-bar';
-  wrapper.parentNode.appendChild(meta);
-  function metaPart(cls, icon, text){
-    const sp = document.createElement('span');
-    sp.className = cls;
-    if(icon){const i = document.createElement('i');i.className = 'fas ' + icon;sp.appendChild(i);}
-    sp.appendChild(document.createTextNode(text));
-    return sp;
-  }
-  let metaRaf = 0;
-  function updateMeta(){
-    metaRaf = 0;
-    const c = active;
-    if(!c || !isArticle(c) || !wrapper.contains(c)){meta.classList.remove('on');return;}
-    const q = sel => { const e = c.querySelector(sel); return e ? e.textContent.trim() : ''; };
-    const author = q('.author-name') || 'Anonymous';
-    meta.textContent = '';
-    meta.appendChild(metaPart('fm-author', '', author));
-    meta.appendChild(metaPart('fm-stat', 'fa-eye', q('.stat-item.views span') || '0'));
-    meta.appendChild(metaPart('fm-stat', 'fa-heart', q('.stat-item.likes span') || '0'));
-    meta.appendChild(metaPart('fm-stat', 'fa-comment', q('.comment-count') || '0'));
-    meta.classList.add('on');
-  }
-  function queueMeta(){ if(!metaRaf) metaRaf = requestAnimationFrame(updateMeta); }
-  // counts change when views, likes or comments update; the active card changes on every move
-  new MutationObserver(queueMeta).observe(wrapper, {childList: true, characterData: true, subtree: true});
-
   // Used by the feed code to jump to a card (first article after load).
   window.feedPager = {goTo: (el, instant) => setActive(el, instant !== false), go: go, realign: realign};
 
@@ -336,10 +306,13 @@
   // Anything else that moves the wrapper (focus scrolling, browser quirks) is undone.
   wrapper.addEventListener('scroll', () => { if(!anim && !dragging) realign(); }, {passive: true});
 
-  /* zones */
-  function inRightThird(x){
+  /* zones: the left 20% and the right 20% change article, the middle 60% reads */
+  const SIDE_ZONE = 0.2;
+  function inSideZone(x){
     const r = wrapper.getBoundingClientRect();
-    return (x - r.left) > r.width * 2 / 3;
+    if(!r.width) return false;
+    const f = (x - r.left) / r.width;
+    return f < SIDE_ZONE || f > 1 - SIDE_ZONE;
   }
   function innerScroller(el){
     while(el && el !== wrapper){
@@ -351,12 +324,12 @@
     }
     return null;
   }
-  const movesFeed = (x, target) => inRightThird(x) || !innerScroller(target);
+  const movesFeed = (x, target) => inSideZone(x) || !innerScroller(target);
 
   // touch: the card follows the finger one to one, then finishes from where the finger left it.
   // The zone is decided from where the finger is, not where it started: a drag that begins in the
-  // article and slides into the right third becomes a feed swipe at that moment (once), and a touch
-  // that lands in the right third while an article is still coasting stops the article and pages the feed.
+  // middle and slides into a side band becomes a feed swipe at that moment (once), and a touch
+  // that lands in a side band while an article is still coasting stops the article and pages the feed.
   let t = null;
   let frozen = [];
   function freezeScrollers(el){
@@ -403,7 +376,7 @@
     const p = e.touches[0];
     if(anim){cancelAnimationFrame(anim);anim = null;}
     t = {x: p.clientX, y: p.clientY, mode: null, feed: movesFeed(p.clientX, e.target), base: 0, y0: 0, s: [], target: e.target};
-    if(inRightThird(p.clientX)) freezeScrollers(e.target);
+    if(inSideZone(p.clientX)) freezeScrollers(e.target);
   };
   const onTouchMove = e => {
     if(!t) return;
@@ -413,12 +386,16 @@
       if(t.feed && t.vertical) startFeedDrag(p);
       else t.mode = 'native';
     }
-    // Started in the article, now in the right third, moving vertically: hand over to the feed.
-    if(t.mode === 'native' && !t.handedOver && t.vertical &&
-       (p.clientX - wrapper.getBoundingClientRect().left) > wrapper.clientWidth * 2 / 3 + 12){
-      t.handedOver = true;
-      freezeScrollers(t.target);
-      startFeedDrag(p);
+    // Started in the article, now in a side band, moving vertically: hand over to the feed.
+    if(t.mode === 'native' && !t.handedOver && t.vertical){
+      const r = wrapper.getBoundingClientRect();
+      const f = r.width ? (p.clientX - r.left) / r.width : 0.5;
+      const pad = r.width ? 12 / r.width : 0;
+      if(f < SIDE_ZONE - pad || f > 1 - SIDE_ZONE + pad){
+        t.handedOver = true;
+        freezeScrollers(t.target);
+        startFeedDrag(p);
+      }
     }
     if(t.mode !== 'feed') return;
     if(e.cancelable) e.preventDefault();
@@ -459,32 +436,43 @@
     }
     setActive(target, false, v);
   }
-  const edge = document.createElement('div');
-  edge.className = 'feed-edge-capture';
-  wrapper.parentNode.appendChild(edge);
-  [wrapper, edge].forEach(el => {
+  const edgeL = document.createElement('div');
+  edgeL.className = 'feed-edge-capture';
+  wrapper.parentNode.appendChild(edgeL);
+  const edgeR = document.createElement('div');
+  edgeR.className = 'feed-edge-capture';
+  wrapper.parentNode.appendChild(edgeR);
+  const edges = [edgeL, edgeR];
+  [wrapper, edgeL, edgeR].forEach(el => {
     el.addEventListener('touchstart', onTouchStart, {passive: true});
     el.addEventListener('touchmove', onTouchMove, {passive: false});
     el.addEventListener('touchend', () => endTouch(false), {passive: true});
     el.addEventListener('touchcancel', () => endTouch(true), {passive: true});
   });
   /* iOS keeps coasting an article after the finger lifts, and a new touch over it is handed to
-     that scroller. While any article is moving, a transparent layer sits over the right third so a
+     that scroller. While any article is moving, a transparent layer sits over each side band so a
      touch there never reaches the article; the article is stopped and the feed follows the finger. */
   let edgeOn = false, edgeT = 0;
+  function placeEdge(el, left, width, top, height){
+    el.style.left = left + 'px';
+    el.style.top = top + 'px';
+    el.style.width = width + 'px';
+    el.style.height = height + 'px';
+  }
   function showEdge(){
     if(edgeOn) return;
     const r = wrapper.getBoundingClientRect();
-    edge.style.left = (r.left + r.width * 2 / 3) + 'px';
-    edge.style.top = r.top + 'px';
-    edge.style.width = (r.width / 3) + 'px';
-    edge.style.height = r.height + 'px';
-    edge.style.display = 'block';
+    const w = r.width * SIDE_ZONE;
+    placeEdge(edgeL, r.left, w, r.top, r.height);
+    placeEdge(edgeR, r.left + r.width - w, w, r.top, r.height);
+    edgeL.style.display = 'block';
+    edgeR.style.display = 'block';
     edgeOn = true;
   }
   function hideEdge(){
     if(t){edgeT = setTimeout(hideEdge, 250);return;}
-    edge.style.display = 'none';
+    edgeL.style.display = 'none';
+    edgeR.style.display = 'none';
     edgeOn = false;
   }
   if('ontouchstart' in window){
@@ -495,13 +483,13 @@
       edgeT = setTimeout(hideEdge, 250);
     }, true);
   }
-  // A tap that lands on the layer goes to whatever is underneath.
-  edge.addEventListener('click', e => {
+  // A tap that lands on a layer goes to whatever is underneath.
+  edges.forEach(edge => edge.addEventListener('click', e => {
     edge.style.pointerEvents = 'none';
     const el = document.elementFromPoint(e.clientX, e.clientY);
     edge.style.pointerEvents = '';
     if(el && el !== edge && el.click) el.click();
-  });
+  }));
 
   // wheel / trackpad: one card per gesture
   let wheelLock = 0;
