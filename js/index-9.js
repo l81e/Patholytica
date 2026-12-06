@@ -56,11 +56,6 @@
       card.classList.add('full-view-mode');
       card.classList.add('no-select-lp');
     }
-    const footer = document.getElementById('footerBar');
-    if(footer && !(typeof isDesktop==='function' && isDesktop())){
-      const anyExpanded = !!document.querySelector('.article-card.full-view-mode,.mcq-card.full-view-mode');
-      footer.classList.toggle('full-view-hidden', anyExpanded);
-    }
   }
 
   function onPressStart(e, card){
@@ -218,8 +213,6 @@
       const near = ai >= 0 && Math.abs(i - ai) <= 1;
       setFV(c, fullOn && near);
     });
-    const footer = document.getElementById('footerBar');
-    if(footer && !(typeof isDesktop==='function' && isDesktop())) footer.classList.toggle('full-view-hidden', fullOn && isArticle(active));
     setTimeout(() => { carrying = false; }, 0);
   }
   function carryFullView(el){
