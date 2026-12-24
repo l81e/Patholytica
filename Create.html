@@ -2,121 +2,43 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
-<title>Patholytica — Batch Create</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-<link href="https://fonts.googleapis.com/css2?family=Merriweather:wght@400;700&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<link rel="stylesheet" href="css/create-batch.css?v=3">
-<link rel="stylesheet" href="css/nav.css?v=3">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Patholytica — Maintenance</title>
+<meta name="theme-color" content="#0f0e0b">
+<meta name="description" content="Patholytica is temporarily paused.">
 <link rel="icon" href="/favicon.ico?v=2" sizes="any">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2">
 <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192.png?v=2">
-<link rel="icon" type="image/png" sizes="512x512" href="/favicon-512.png?v=2">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: #0f0e0b;
+    color: #c8a96e;
+    font-family: 'DM Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+    -webkit-font-smoothing: antialiased;
+    text-align: center;
+  }
+  main { max-width: 33rem; }
+  p {
+    margin: 0;
+    font-size: clamp(1.05rem, 1.6vw + 0.8rem, 1.5rem);
+    line-height: 1.7;
+    letter-spacing: 0.01em;
+    text-wrap: balance;
+  }
+  ::selection { background: #c8a96e; color: #0f0e0b; }
+</style>
 </head>
 <body>
-
-<div class="app">
-<div class="hdr">
-  <button class="hdr-back" onclick="goBack()"><i class="fas fa-arrow-left"></i></button>
-  <div class="hdr-info">
-    <div class="hdr-title">Batch Create</div>
-    <div class="hdr-sub" id="hdrSub">1 card</div>
-  </div>
-  <div class="hdr-actions">
-    <button class="hdr-btn hdr-lib" id="libraryBtn" onclick="openLibSheet()"><i class="fas fa-book-open"></i></button>
-    <button class="hdr-btn hdr-primary" id="publishBtn" onclick="publishAll()"><i class="fas fa-paper-plane"></i> Publish</button>
-  </div>
-</div>
-
-<div class="card-nav">
-  <button class="card-nav-arrow" id="navPrev" onclick="goPrev()"><i class="fas fa-chevron-left"></i></button>
-  <span class="card-nav-count" id="navCount"><b>1</b>/1</span>
-  <div class="thumb-strip" id="thumbStrip"></div>
-  <button class="thumb-add" id="thumbAddBtn" onclick="addCard('article')" title="Add article card"><i class="fas fa-plus"></i></button>
-  <button class="card-nav-arrow" id="navNext" onclick="goNext()"><i class="fas fa-chevron-right"></i></button>
-</div>
-
-<div class="card-viewport" id="cardViewport"></div>
-
-<!-- Toolbar (article mode only) -->
-<div class="bottom-toolbar" id="bottomToolbar">
-  <button class="tool-btn" onclick="addTextBlock()"><i class="fas fa-plus"></i> Text</button>
-  <label class="tool-btn">
-    <i class="fas fa-image"></i> Image
-    <input type="file" accept="image/*" style="display:none;" onchange="handleImage(event)">
-  </label>
-  <label class="tool-btn">
-    <i class="fas fa-music"></i> Audio
-    <input type="file" accept="audio/mpeg,audio/mp3,.mp3" style="display:none;" onchange="handleAudio(event)">
-  </label>
-  <button class="tool-btn" onclick="showYtBar()"><i class="fab fa-youtube"></i> YT</button>
-</div>
-
-<!-- Highlight bottom sheet -->
-<div class="hl-sheet-overlay" id="hlSheetOverlay">
-<div class="hl-sheet" id="hlSheet">
-  <div class="hl-sheet-handle"></div>
-  <div class="hl-sheet-header">
-    <span class="hl-sheet-title">Highlight Style</span>
-    <button class="hl-sheet-close" onclick="closeHlSheet()"><i class="fas fa-times"></i></button>
-  </div>
-  <div class="hl-list" id="hlList"></div>
-</div>
-</div>
-
-<!-- Library sheet -->
-<div class="sheet-overlay" id="libSheetOverlay">
-<div class="sheet">
-  <div class="sheet-handle"></div>
-  <div class="sheet-header">
-    <span class="sheet-title">Publish to Library</span>
-    <button class="sheet-close" onclick="closeLibSheet()"><i class="fas fa-times"></i></button>
-  </div>
-  <div class="sheet-body">
-    <div class="lib-info">
-      <i class="fas fa-info-circle"></i>
-      All cards will publish and be added to this library. Leave blank to publish without a library.
-    </div>
-    <div class="lib-field">
-      <label>Library Name</label>
-      <input class="lib-input" id="libName" placeholder="e.g. Pathology Week 1" maxlength="80">
-    </div>
-    <div class="lib-field">
-      <label>Description <span style="opacity:.45;font-weight:400;text-transform:none;letter-spacing:0">— optional</span></label>
-      <textarea class="lib-textarea" id="libDesc" placeholder="What is this library about?" rows="2"></textarea>
-    </div>
-  </div>
-  <div class="sheet-footer">
-    <button class="hdr-btn hdr-ghost" style="flex:.5" onclick="closeLibSheet()">Cancel</button>
-    <button class="hdr-btn hdr-primary" style="flex:1" onclick="closeLibSheet()"><i class="fas fa-check"></i> Set</button>
-  </div>
-</div>
-</div>
-
-<!-- Progress overlay -->
-<div class="progress-overlay" id="progressOverlay">
-<div class="progress-box">
-  <div class="progress-spinner"></div>
-  <div class="progress-label" id="progressLabel">Publishing…</div>
-  <div class="progress-sub" id="progressSub">Please wait</div>
-  <div class="progress-bar-wrap">
-    <div class="progress-bar" id="progressBar"></div>
-  </div>
-</div>
-</div>
-
-<div class="toast" id="toast">
-  <i id="toastIcon"></i>
-  <span id="toastText"></span>
-</div>
-
-<script src="js/create-batch-1.js?v=3"></script>
-
-<script type="module" src="js/create-batch-2.js?v=3"></script>
-
-<script src="js/create-batch-3.js?v=3"></script>
-<script src="js/nav.js?v=3"></script>
+<main>
+<p>The website is currently postponed because the founder has (sarcastically, obviously) exams to do, and it will resume development and work once I'm done.</p>
+</main>
 </body>
 </html>
