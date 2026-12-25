@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: quiet-stops -->
+  <!-- room build: wave-lines -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -560,6 +560,37 @@
       if(m.kind !== 'sys' && m.agent !== 'system') return true;
       return !(/ended the chain/i.test(String(m.text || '')));
     });
+    /* a wall of identical failure lines after an @all becomes one line per wave */
+    (function(){
+      var failRe = /^(?:you called|.+? called) (.+?), but (.+?)[.,]/i;
+      var waves = {}, order = [];
+      msgs.forEach(function(m){
+        if(m.kind !== 'sys' && m.agent !== 'system') return;
+        var t = String(m.text || '');
+        if(!/no lane took it|not in the room yet|is muted|failed|expired/i.test(t)) return;
+        var hit = t.match(failRe);
+        if(!hit) return;
+        var who = String(hit[1] || '').trim();
+        var why = String(hit[2] || '').trim().toLowerCase();
+        var kind = /no lane/.test(why) ? 'no lane took them in time'
+                 : (/not in the room/.test(why) ? 'not in the room yet'
+                 : (/muted/.test(why) ? 'muted' : 'the provider did not answer'));
+        var bucket = kind + '|' + Math.floor((m._ts || 0) / 180000);
+        if(!waves[bucket]){ waves[bucket] = { kind:kind, names:[], ts:(m._ts || 0), ids:[] }; order.push(bucket); }
+        if(waves[bucket].names.indexOf(who) < 0) waves[bucket].names.push(who);
+        waves[bucket].ids.push(m._id);
+      });
+      var collapsed = {};
+      order.forEach(function(b){
+        var w = waves[b];
+        if(w.names.length < 2) return;    /* a single failure keeps its own line */
+        w.ids.forEach(function(id){ collapsed[id] = 1; });
+        msgs.push({ kind:'sys', agent:'system', _id:'wave' + b, _ts:w.ts,
+          text:('No answer for ' + w.names.length + ' calls, ' + w.kind + ': ' + w.names.join(', ') + '.') });
+      });
+      if(Object.keys(collapsed).length) msgs = msgs.filter(function(m){ return !collapsed[m._id]; });
+    })();
+
     var stoppedCalls = {};
     chatMsgs.forEach(function(m){
       if(m.call && /\/stop/i.test(String(m.text || ''))) stoppedCalls[m.call] = 1;
