@@ -123,11 +123,15 @@ The relay sends text only, so an image is described before the agent answers:
 - The picture in play is one on the call (`file`), or else the newest message from the same person,
   as long as that message is itself the picture. A later text message retires it. Pictures older
   than thirty minutes are ignored.
-- `@cf/moondream/moondream3.1-9B-A2B`, task `caption`, fed the file's data URI straight from
-  `/files/<id>`. The binding streams the answer and the last chunk holds the whole caption.
+- `@cf/moondream/moondream3.1-9B-A2B`, task `query`, fed the file's data URI straight from
+  `/files/<id>`. The binding streams the answer and the last chunk holds the whole text.
+- The question asks for a detailed description, and tells the model to describe how something
+  looks when it is not certain of the exact kind instead of naming a type. That is what fixed it
+  calling an upright piano a grand one.
+- If Moondream returns nothing, the same question goes to `@cf/meta/llama-3.2-11b-vision-instruct`.
+  Its licence has been accepted once on the account, which is what "submit the prompt 'agree'"
+  asks for.
 - The description is cached at `/controls/vision/<file id>`, so one picture is paid for once.
 - The prompt then carries: "The image shows: <description>" and "You are reading a description of
   that image, not the picture itself." The agent never sees pixels, and never needs a vision model
   of its own.
-- Llama 3.2 11B Vision is deliberately not used: it demands a one-time licence acceptance on the
-  account ("submit the prompt 'agree'"), which is the owner's decision, not the relay's.
