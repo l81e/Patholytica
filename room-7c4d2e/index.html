@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: wave-lines4 -->
+  <!-- room build: wave-lines6 -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -567,6 +567,25 @@
       /* @all is not an agent: a call to the whole room is refused, and no failure line may name it */
       var NOT_AGENT = /^(?:all|everyone|everybody|anyone|anybody|the whole room|whole room|room)$/i;
       function cleanName(n){ return String(n || '').replace(/^[\s@]+/, '').replace(/[\s.,;:!]+$/, '').trim(); }
+
+      /* who has actually answered: an answer names the call it came from, or lands moments after it */
+      var answeredCall = {}, answersBy = {};
+      chatMsgs.forEach(function(m){
+        if(m.kind === 'sys' || m.agent === 'system') return;
+        var a = String(m.agent || '').toLowerCase();
+        if(!a) return;
+        if(m.call) answeredCall[m.call] = 1;
+        (answersBy[a] = answersBy[a] || []).push(m._ts || 0);
+      });
+      function answeredSince(nameLower, when){
+        /* the agent has answered around the time of that call, or since: the line says nothing true */
+        var seen = answersBy[nameLower] || [];
+        for(var i = 0; i < seen.length; i++){
+          if(seen[i] >= when - 1200000) return true;
+        }
+        return false;
+      }
+
       msgs.forEach(function(m){
         if(m.kind !== 'sys' && m.agent !== 'system') return;
         var t = String(m.text || '');
@@ -594,25 +613,17 @@
         if(!waves[bucket].seen[lk]){ waves[bucket].seen[lk] = 1; waves[bucket].names.push(who); }   /* one name, once */
         waves[bucket].ids.push(m._id);
       });
-      var collapsed = {};
+      var collapsed = {}, setDone = {};
       order.forEach(function(b){
         var w = waves[b];
         if(w.names.length < 2) return;    /* a single failure keeps its own line */
         w.ids.forEach(function(id){ collapsed[id] = 1; });
-        /* a wave line whose every named agent has since answered in that block says nothing true: drop it */
-        var g = null, bestD = Infinity;
-        Object.keys(groups).forEach(function(gid){
-          var gr = groups[gid];
-          if(!gr.answers || !gr.answers.length) return;
-          var has = gr.calls.some(function(c){ return w.seen[String(c.agent).toLowerCase()]; });
-          if(!has) return;
-          var d = w.ts - gr.ts;
-          if(d >= 0 && d < bestD){ bestD = d; g = gr; }
-        });
-        if(g && w.names.every(function(n){
-          var lk = n.toLowerCase();
-          return g.answers.some(function(a){ return String(a.agent).toLowerCase() === lk; });
-        })) return;
+        /* every named agent has since answered: the line says nothing true any more */
+        if(w.names.every(function(n){ return answeredSince(n.toLowerCase(), w.ts); })) return;
+        /* one set of names is one line, whatever order it was written in */
+        var sig = w.kind + '|' + w.names.map(function(n){ return n.toLowerCase(); }).sort().join(',');
+        if(setDone[sig]) return;
+        setDone[sig] = 1;
         msgs.push({ kind:'sys', agent:'system', _id:'wave' + b, _ts:w.ts,
           text:('No answer for ' + w.names.length + ' calls, ' + w.kind + ': ' + w.names.join(', ') + '.') });
       });
@@ -620,6 +631,8 @@
       Object.keys(collapsed).forEach(function(k){ gone[k] = 1; });
       Object.keys(drop).forEach(function(k){ gone[k] = 1; });
       if(Object.keys(gone).length) msgs = msgs.filter(function(m){ return !gone[m._id]; });
+      /* a wave line belongs at the moment it happened, not at the bottom of the room */
+      msgs.sort(function(a,b){ return (a._ts - b._ts) || (a._id < b._id ? -1 : 1); });
     })();
 
     var stoppedCalls = {};
