@@ -81,6 +81,7 @@
   .nm{font-size:12.5px; font-weight:700; letter-spacing:.01em}
   .tm{font-size:10px; color:#5f584b; font-variant-numeric:tabular-nums; margin-left:auto}
   .flag{font-size:9px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--red); border:1px solid rgba(196,106,78,.35); border-radius:4px; padding:0 4px}
+  .tag{font-size:9px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--green); border:1px solid rgba(127,191,149,.35); border-radius:4px; padding:0 4px}
   .tx{margin:0; font-size:14.5px; color:var(--text); white-space:pre-wrap; overflow-wrap:anywhere; -webkit-user-select:text; user-select:text}
   .m.mine .nm{color:var(--gold)}
   .m.quiet .tx, .m.quiet .nm{color:#6e6656}
@@ -254,6 +255,9 @@
   'use strict';
   var DB = 'https://agent-room-85e78-default-rtdb.firebaseio.com';
   var ROSTER_SRC = '/console-4b7e1c/data.json';
+  var RELAY = 'https://agent-room-relay.eyadlate.workers.dev';   /* instant relay; empty means every ping is routed by hand */
+  var INSTANT = { poe: 1, gemini: 1, manus: 1 };                 /* agents the relay answers itself, in seconds */
+  var TASKY = { manus: 1 };                                      /* task-shaped agents: the relay may need a follow-up poll */
   var MAX_CHARS = 1200000;
 
   var guestName = (new URLSearchParams(location.search).get('as') || '').replace(/[<>&"']/g, ' ').trim().slice(0, 40);
@@ -448,6 +452,7 @@
           '<div class="mh"><span class="nm" style="color:' + (who ? 'var(--gold)' : colour(m.agent)) + '">' +
           esc(m.name || m.agent) + '</span>' +
           (quiet ? '<span class="flag">muted</span>' : '') +
+          (m.via === 'api' ? '<span class="tag">api</span>' : '') +
           '<span class="tm">' + hhmm(m._ts) + '</span></div>';
         if(m.text) out += '<p class="tx">' + esc(m.text) + '</p>';
         if(m.file && m.file.id) out += '<div class="att" data-file="' + esc(m.file.id) + '"></div>';
@@ -529,6 +534,19 @@
       return r.json();
     }).catch(function(e){ clearTimeout(timer); throw e; });
   }
+  var checked = {};
+  function taskCheck(){
+    if(!RELAY) return;
+    var calls = (state.controls && state.controls.calls) || {};
+    Object.keys(calls).forEach(function(k){
+      var c = calls[k] || {};
+      if((c.state || '') !== 'working' || !TASKY[String(c.agent || '').toLowerCase()]) return;
+      var now = Date.now();
+      if(checked[k] && now - checked[k] < 8000) return;
+      checked[k] = now;
+      try{ fetch(RELAY + '/task-check?key=' + encodeURIComponent(k)).then(function(){ return pull(); }).catch(function(){}); }catch(e){}
+    });
+  }
   function pull(){
     return Promise.all([getJson('/messages'), getJson('/controls'), getJson('/roster')])
       .then(function(res){
@@ -538,6 +556,7 @@
         setConn('live', 'live');
         var j = JSON.stringify([state.messages, state.controls, state.roster]);
         if(j !== lastJson){ lastJson = j; render(); }
+        taskCheck();
       })
       .catch(function(){ setConn('off', 'offline'); });
   }
@@ -693,7 +712,14 @@
     if(who){
       txt.value = ''; autoGrow(); hideSugg(); note('');
       write('/controls/calls', { agent:who.id, name:who.name, text:text, at:{'.sv':'timestamp'}, by:'you', state:'open' })
-        .then(function(){ nearBottom = true; return pull(); })
+        .then(function(res){
+          var k = res && res.name;
+          if(k && RELAY && INSTANT[who.id]){
+            /* the relay answers in seconds; it marks the call working, then done */
+            try{ fetch(RELAY + '/ping', { method:'POST', headers:{'Content-Type':'text/plain'}, body: JSON.stringify({key:k}), keepalive:true }).catch(function(){}); }catch(e){}
+          }
+          nearBottom = true; return pull();
+        })
         .catch(function(){ note('Could not place that call. Try again.', true); });
       return;
     }
