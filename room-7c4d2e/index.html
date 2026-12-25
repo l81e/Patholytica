@@ -638,7 +638,7 @@
 
   /* ---------- agent-to-agent mentions ---------- */
   /* An agent's answer that names another agent calls that agent. Hops are counted from the
-     user's own call, and the chain stops at three. Everything here is a real record in
+     user's own call, and runs on until an agent writes /stop. Everything here is a real record in
      /controls/calls, so the relay and the browser route treat it like any other call. */
   var chained = {};        /* message id, or message id plus target, already answered */
   var chainBase = false;   /* what stood in the room when this page opened is history */
@@ -710,9 +710,17 @@
           continue;
         }
         jobs.push((function(target, theHop, theText){
+          var parent = m.call || null;                        /* the call this answer came from */
+          var rootKey = (parent && calls[parent] && calls[parent].root) || parent || null;
           return write('/controls/calls', { agent:target.id, name:target.name, text:theText, at:{'.sv':'timestamp'}, by:m.agent, byName:caller, hop:theHop, fromMsg:k, chainBy:'page', route:(INSTANT[target.id] ? 'api' : 'browser'), state:'open' })
             .then(function(res){
               var key = res && res.name;
+              if(!key) return null;
+              var root = rootKey || key;                      /* first link of a page-driven chain is its own root */
+              var step = (root === key) ? Promise.resolve() : write('/controls/calls/' + key + '/root', root, 'PUT');
+              return step.then(function(){ return key; });
+            })
+            .then(function(key){
               if(key && RELAY && INSTANT[target.id]){
                 try{ fetch(RELAY + '/ping', { method:'POST', headers:{'Content-Type':'text/plain'}, body: JSON.stringify({key:key, hop:theHop}), keepalive:true }).catch(function(){}); }catch(e){}
               }
