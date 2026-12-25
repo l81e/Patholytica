@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="theme-color" content="#0f0e0b">
+<meta name="color-scheme" content="dark">
+<title>Console</title>
+<!--
+  Unlinked page. Nothing on Patholytica points here and nothing here points back.
+  Data lives in ./data.json next to this file: agents, quota ledger, jobs, routing.
+  Edit that file and push; this page never needs to change for a ledger or job update.
+  The agents and routing tables below are only a fallback for when data.json is missing.
+-->
+<style>
+  :root{
+    --bg:#0f0e0b; --card:#15130e; --row:#1a1810;
+    --text:#f5f0e8; --dim:#8a8070; --line:#2a2518;
+    --gold:#c8a96e; --gold-2:#b8935a; --soft:rgba(200,169,110,.12);
+    --green:#7fbf95; --red:#c46a4e;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"DM Sans","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    font-size:15px; line-height:1.5; -webkit-font-smoothing:antialiased;
+    padding:0 0 calc(env(safe-area-inset-bottom) + 40px);
+  }
+  ::selection{background:var(--gold); color:var(--bg)}
+  .wrap{max-width:1080px; margin:0 auto; padding:calc(env(safe-area-inset-top) + 28px) 18px 0}
+  header{border-bottom:1px solid var(--line); padding-bottom:18px; margin-bottom:22px}
+  .eyebrow{font-size:10px; letter-spacing:.16em; text-transform:uppercase; color:var(--gold); font-weight:700}
+  h1{font-size:clamp(22px,5vw,30px); line-height:1.15; margin:8px 0 6px; font-weight:600; letter-spacing:-.01em}
+  .sub{margin:0; color:var(--dim); font-size:14px; max-width:60ch}
+  .meta{margin-top:12px; font-size:12px; color:var(--dim); display:flex; flex-wrap:wrap; gap:6px 14px}
+  .meta b{color:var(--text); font-weight:600}
+  .banner{
+    border:1px solid rgba(196,106,78,.4); background:rgba(196,106,78,.08); color:#e0a891;
+    border-radius:12px; padding:10px 12px; font-size:13px; margin:0 0 20px;
+  }
+  section{margin:0 0 30px}
+  h2{
+    font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--dim);
+    font-weight:700; margin:0 0 12px; display:flex; align-items:baseline; gap:8px;
+  }
+  h2 span{font-size:11px; letter-spacing:0; text-transform:none; color:#5f584b; font-weight:500}
+
+  /* agent cards */
+  .grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(268px,1fr)); gap:12px}
+  .card{
+    background:var(--card); border:1px solid var(--line); border-radius:14px;
+    padding:14px 14px 13px; display:flex; flex-direction:column; gap:9px; min-width:0;
+  }
+  .card-top{display:flex; align-items:flex-start; justify-content:space-between; gap:10px}
+  .name{font-size:15px; font-weight:700; letter-spacing:-.01em; min-width:0}
+  .vendor{display:block; font-size:11px; color:var(--dim); font-weight:500; margin-top:1px}
+  .chip{
+    flex:none; font-size:10px; font-weight:800; letter-spacing:.05em; text-transform:uppercase;
+    padding:4px 8px; border-radius:999px; border:1px solid; white-space:nowrap;
+  }
+  .chip.connected{color:var(--green); border-color:rgba(127,191,149,.32); background:rgba(127,191,149,.1)}
+  .chip.blocked{color:#e0896d; border-color:rgba(196,106,78,.4); background:rgba(196,106,78,.1)}
+  .chip.needs-you{color:var(--gold); border-color:rgba(200,169,110,.4); background:var(--soft)}
+  .chip.pending{color:var(--dim); border-color:var(--line); background:var(--row)}
+  .best{font-size:13px; color:var(--text); opacity:.92; margin:0}
+  .quotarow{
+    display:flex; align-items:baseline; justify-content:space-between; gap:10px;
+    border-top:1px solid var(--line); padding-top:9px; margin-top:auto;
+  }
+  .qnum{font-size:13px; font-weight:700; color:var(--gold); font-variant-numeric:tabular-nums}
+  .qnum small{color:var(--dim); font-weight:500; font-size:11px}
+  .qlabel{font-size:11px; color:var(--dim)}
+  .note{font-size:12px; color:var(--dim); margin:0; overflow-wrap:anywhere}
+  .est{
+    font-size:9px; font-weight:800; letter-spacing:.06em; text-transform:uppercase;
+    color:var(--dim); border:1px dashed #4a4334; border-radius:4px; padding:1px 4px; margin-left:5px;
+    vertical-align:1px;
+  }
+  .api{font-size:10px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:#5f584b}
+
+  /* ledger */
+  .ledger{border:1px solid var(--line); border-radius:14px; overflow:hidden; background:var(--card)}
+  .lrow{display:grid; grid-template-columns:minmax(120px,1.1fr) 96px minmax(90px,2fr) 84px; gap:12px; align-items:center; padding:11px 14px; border-bottom:1px solid var(--line)}
+  .lrow:last-child{border-bottom:none}
+  .lrow.head{background:var(--row); font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--dim); font-weight:700; padding:8px 14px}
+  .lname{font-size:13px; font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+  .lval{font-size:12px; color:var(--text); font-variant-numeric:tabular-nums}
+  .lval.dim{color:var(--dim)}
+  .track{height:6px; border-radius:3px; background:#241f15; overflow:hidden}
+  .fill{height:100%; background:linear-gradient(90deg,var(--gold-2),var(--gold)); border-radius:3px}
+  .fill.none{background:#3a3325}
+
+  /* jobs */
+  .jobs{display:flex; flex-direction:column; gap:8px}
+  .job{
+    background:var(--card); border:1px solid var(--line); border-left:3px solid var(--line);
+    border-radius:12px; padding:11px 13px; display:grid; gap:5px;
+  }
+  .job.done{border-left-color:var(--green)}
+  .job.running{border-left-color:var(--gold)}
+  .job.failed{border-left-color:var(--red)}
+  .job.queued{border-left-color:#4a4334}
+  .job-top{display:flex; align-items:baseline; justify-content:space-between; gap:10px}
+  .task{font-size:14px; font-weight:600; min-width:0; overflow-wrap:anywhere}
+  .jstatus{flex:none; font-size:10px; font-weight:800; letter-spacing:.06em; text-transform:uppercase}
+  .jstatus.done{color:var(--green)} .jstatus.running{color:var(--gold)}
+  .jstatus.failed{color:#e0896d} .jstatus.queued{color:var(--dim)}
+  .jmeta{display:flex; flex-wrap:wrap; gap:4px 12px; font-size:11px; color:var(--dim)}
+  .jmeta b{color:#b3a893; font-weight:600}
+  .jnote{font-size:12px; color:var(--dim); margin:0; overflow-wrap:anywhere}
+
+  /* routing */
+  .routing{border:1px solid var(--line); border-radius:14px; overflow:hidden; background:var(--card)}
+  .rrow{display:grid; grid-template-columns:minmax(140px,1.2fr) minmax(0,1fr) minmax(0,1fr); gap:10px; align-items:center; padding:10px 14px; border-bottom:1px solid var(--line); font-size:13px}
+  .rrow:last-child{border-bottom:none}
+  .rrow.head{background:var(--row); font-size:10px; letter-spacing:.1em; text-transform:uppercase; color:var(--dim); font-weight:700; padding:8px 14px}
+  .rtype{color:var(--text)}
+  .rfirst{color:var(--gold); font-weight:600}
+  .rfall{color:var(--dim)}
+  .empty{border:1px dashed var(--line); border-radius:12px; padding:18px; color:var(--dim); font-size:13px; text-align:center}
+
+  footer{margin-top:36px; padding-top:16px; border-top:1px solid var(--line); font-size:11px; color:#5f584b; display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap}
+
+  @media (max-width:640px){
+    .wrap{padding-left:14px; padding-right:14px}
+    .grid{grid-template-columns:1fr}
+    .lrow{grid-template-columns:1fr auto; grid-template-areas:"name used" "bar bar"; row-gap:7px; padding:11px 12px}
+    .lrow.head{display:none}
+    .lname{grid-area:name} .lval.used{grid-area:used; text-align:right}
+    .lbar{grid-area:bar} .lval.rem{display:none}
+    .rrow{grid-template-columns:1fr; gap:3px; padding:11px 12px}
+    .rrow.head{display:none}
+    .rrow .rfall::before{content:"fallback: "; color:#5f584b}
+    .rrow .rfirst::before{content:"first: "; color:#5f584b}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">Patholytica &middot; unlinked</div>
+    <h1>Agent control panel</h1>
+    <p class="sub">The stack, what each service is for, what is left on its free tier, and which one takes each kind of job. Ledger and jobs come from the data file; the panel itself never changes.</p>
+    <div class="meta" id="meta"></div>
+  </header>
+
+  <div class="banner" id="banner" hidden></div>
+
+  <section>
+    <h2>Agents <span id="agentCount"></span></h2>
+    <div class="grid" id="agents"></div>
+  </section>
+
+  <section>
+    <h2>Quota ledger <span>estimated where the service publishes nothing</span></h2>
+    <div class="ledger" id="ledger"></div>
+  </section>
+
+  <section>
+    <h2>Jobs <span id="jobCount"></span></h2>
+    <div class="jobs" id="jobs"></div>
+  </section>
+
+  <section>
+    <h2>Routing <span>first choice, then fallback</span></h2>
+    <div class="routing" id="routing"></div>
+  </section>
+
+  <footer>
+    <span>Unlinked page. Not in the site nav, not indexed.</span>
+    <span id="stamp"></span>
+  </footer>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  // Fallback only: data.json wins whenever it loads.
+  var FALLBACK = {
+    agents: [
+      { id:"manus", name:"Manus", vendor:"Manus AI", best:"Whole jobs on its own cloud computer, browser and files included.", api:true,
+        quota:{ total:300, used:0, unit:"credits", period:"day", cap:"1,500/month", estimated:false, note:"300 credits a day, capped at 1,500 a month." }, status:"connected", statusNote:"" },
+      { id:"dola", name:"Dola", vendor:"ByteDance", best:"Free daily driver: chat, browser operations, docs, slides, images and video.", api:false,
+        quota:{ total:null, used:null, unit:"daily allowance", period:"day", estimated:true, note:"Daily caps not published." }, status:"connected", statusNote:"" },
+      { id:"skywork", name:"Skywork", vendor:"Skywork AI", best:"One prompt to a finished deck, report or sheet, with sources.", api:false,
+        quota:{ total:120, used:0, unit:"credits", period:"day", cap:"10 downloads/month", estimated:false, note:"120 credits a day, 10 downloads a month." }, status:"connected", statusNote:"" },
+      { id:"kimi", name:"Kimi", vendor:"Moonshot", best:"Long-context research: 1M tokens, sub-agents, decks and sites.", api:false,
+        quota:{ total:null, used:null, unit:"free tier", period:"", estimated:false, note:"No credit count on free. One task at a time." }, status:"connected", statusNote:"" },
+      { id:"genspark", name:"Genspark", vendor:"Genspark", best:"Super Agent on a cloud computer producing docs and decks.", api:false,
+        quota:{ total:100, used:0, unit:"credits", period:"day", estimated:false, note:"100 credits a day. Free tier cannot export files." }, status:"connected", statusNote:"" },
+      { id:"vibe", name:"Vibe", vendor:"Mistral", best:"Connector-driven assistant over Gmail, Slack and Notion, plus a free coding CLI.", api:false,
+        quota:{ total:null, used:null, unit:"free tier", period:"", estimated:false, note:"No published credit count." }, status:"connected", statusNote:"" },
+      { id:"zai", name:"Z.ai", vendor:"Zhipu", best:"The workhorse: 1M context, agent mode, builds and deploys sites.", api:true,
+        quota:{ total:null, used:null, unit:"free API", period:"", estimated:true, note:"Free API, rate limits not published." }, status:"connected", statusNote:"" },
+      { id:"poe", name:"Poe", vendor:"Quora", best:"Not an agent: a router over hundreds of models, with Manus available as a bot.", api:true,
+        quota:{ total:null, used:null, unit:"free points", period:"day", estimated:true, note:"Free key reaches the free bots only." }, status:"connected", statusNote:"" },
+      { id:"minimax", name:"MiniMax Code", vendor:"MiniMax", best:"Desktop agent that touches local files and a browser.", api:false,
+        quota:{ total:null, used:null, unit:"free points", period:"", estimated:true, note:"Free points need a desktop install." }, status:"pending", statusNote:"Signup in progress." },
+      { id:"qwen", name:"Qwen", vendor:"Alibaba", best:"Agent mode, slides, deep research, scheduled tasks, 40 video credits a day.", api:false,
+        quota:{ total:40, used:0, unit:"video credits", period:"day", estimated:false, note:"40 video credits a day." }, status:"blocked", statusNote:"Signup stopped on a captcha; needs him to clear it." },
+      { id:"muze", name:"Muze", vendor:"Daypod", best:"App-only assistant with 250 free credits a week.", api:false,
+        quota:{ total:250, used:0, unit:"credits", period:"week", estimated:false, note:"250 credits a week, about 16 typical tasks." }, status:"needs-you", statusNote:"No web signup. Needs the iPhone app installed." }
+    ],
+    jobs: [],
+    routing: [
+      { type:"Deep research with sources", first:"Z.ai", fallback:"Skywork" },
+      { type:"Build and deploy a small site", first:"Z.ai", fallback:"Manus" },
+      { type:"Long document or deck", first:"Skywork", fallback:"Qwen" },
+      { type:"Filling web forms and clicking through a site", first:"Manus", fallback:"Muze" },
+      { type:"Reading and summarising files", first:"Z.ai", fallback:"Poe" },
+      { type:"Scheduled recurring checks", first:"Manus automations", fallback:"Qwen" },
+      { type:"Image or video generation", first:"Qwen", fallback:"Dola" },
+      { type:"Coding", first:"Vibe CLI", fallback:"Z.ai" },
+      { type:"Bulk text through an API", first:"Z.ai", fallback:"Poe" }
+    ]
+  };
+
+  var STATUS = { connected:"connected", blocked:"blocked", "needs-you":"needs him", pending:"pending" };
+  var JOB = { queued:"queued", running:"running", done:"done", failed:"failed" };
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  }
+  function num(v) {
+    return (typeof v === "number" && isFinite(v)) ? v.toLocaleString() : null;
+  }
+  function fmt(iso) {
+    if (!iso) return null;
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return null;
+    return d.toLocaleString(undefined, { month:"short", day:"numeric", hour:"2-digit", minute:"2-digit" });
+  }
+  function period(p) { return p ? " / " + p : ""; }
+
+  function renderMeta(data) {
+    var meta = document.getElementById("meta");
+    meta.textContent = "";
+    var when = fmt(data.generated);
+    var stamp = el("span", null, when ? "Ledger updated " : "No update stamp");
+    if (when) stamp.appendChild(el("b", null, when));
+    meta.appendChild(stamp);
+    if (data.note) meta.appendChild(el("span", null, data.note));
+  }
+
+  function renderAgents(agents) {
+    var host = document.getElementById("agents");
+    host.textContent = "";
+    document.getElementById("agentCount").textContent = agents.length + " services";
+    agents.forEach(function (a) {
+      var card = el("div", "card");
+      var top = el("div", "card-top");
+      var nameWrap = el("div", "name");
+      nameWrap.appendChild(document.createTextNode(a.name));
+      if (a.vendor) nameWrap.appendChild(el("span", "vendor", a.vendor));
+      top.appendChild(nameWrap);
+      var st = a.status || "pending";
+      top.appendChild(el("span", "chip " + st, STATUS[st] || st));
+      card.appendChild(top);
+
+      card.appendChild(el("p", "best", a.best || ""));
+
+      var q = a.quota || {};
+      var row = el("div", "quotarow");
+      var left = el("div", "qnum");
+      if (typeof q.total === "number") {
+        left.appendChild(document.createTextNode(q.total.toLocaleString()));
+        left.appendChild(el("small", null, " " + (q.unit || "") + period(q.period)));
+      } else {
+        left.textContent = q.unit || "no published quota";
+        left.style.color = "var(--dim)";
+      }
+      if (q.estimated) left.appendChild(el("span", "est", "est"));
+      row.appendChild(left);
+      row.appendChild(el("span", "qlabel", a.api ? "API" : "browser"));
+      card.appendChild(row);
+
+      if (q.note) card.appendChild(el("p", "note", q.note));
+      if (a.statusNote) {
+        var sn = el("p", "note");
+        sn.style.color = st === "blocked" ? "#d99a80" : (st === "needs-you" ? "var(--gold)" : "var(--dim)");
+        sn.textContent = a.statusNote;
+        card.appendChild(sn);
+      }
+      host.appendChild(card);
+    });
+  }
+
+  function renderLedger(agents) {
+    var host = document.getElementById("ledger");
+    host.textContent = "";
+    var head = el("div", "lrow head");
+    head.appendChild(el("span", null, "Service"));
+    head.appendChild(el("span", null, "Used"));
+    head.appendChild(el("span", null, "Share of free tier"));
+    head.appendChild(el("span", null, "Left"));
+    host.appendChild(head);
+
+    agents.forEach(function (a) {
+      var q = a.quota || {};
+      var row = el("div", "lrow");
+      row.appendChild(el("span", "lname", a.name));
+
+      var used = el("span", "lval used");
+      var usedTxt = num(q.used);
+      var totalTxt = num(q.total);
+      if (usedTxt === null) { used.textContent = "—"; used.classList.add("dim"); }
+      else if (totalTxt !== null) used.textContent = usedTxt + " / " + totalTxt;
+      else used.textContent = usedTxt;
+      if (q.estimated) used.appendChild(el("span", "est", "est"));
+      row.appendChild(used);
+
+      var bar = el("div", "lbar");
+      var track = el("div", "track");
+      var fill = el("div", "fill");
+      var pct = (typeof q.total === "number" && q.total > 0 && typeof q.used === "number")
+        ? Math.max(0, Math.min(100, (q.used / q.total) * 100)) : 0;
+      if (!pct) fill.classList.add("none");
+      fill.style.width = pct + "%";
+      track.appendChild(fill);
+      bar.appendChild(track);
+      row.appendChild(bar);
+
+      var rem = el("span", "lval rem");
+      if (typeof q.total === "number" && typeof q.used === "number") {
+        rem.textContent = num(Math.max(0, q.total - q.used)) + " left";
+      } else if (q.unit) {
+        rem.textContent = q.unit;
+        rem.classList.add("dim");
+      } else { rem.textContent = "—"; rem.classList.add("dim"); }
+      row.appendChild(rem);
+
+      if (q.note) row.title = q.note;
+      host.appendChild(row);
+    });
+  }
+
+  function renderJobs(jobs) {
+    var host = document.getElementById("jobs");
+    host.textContent = "";
+    document.getElementById("jobCount").textContent = jobs.length ? jobs.length + " tracked" : "";
+    if (!jobs.length) {
+      host.appendChild(el("div", "empty", "No jobs recorded yet. Add them to data.json and they show up here."));
+      return;
+    }
+    jobs.forEach(function (j) {
+      var st = j.status || "queued";
+      var card = el("div", "job " + st);
+      var top = el("div", "job-top");
+      top.appendChild(el("div", "task", j.task || "Untitled job"));
+      top.appendChild(el("span", "jstatus " + st, JOB[st] || st));
+      card.appendChild(top);
+
+      var meta = el("div", "jmeta");
+      if (j.agent) { meta.appendChild(el("span", null, "Agent: ")); meta.lastChild.appendChild(el("b", null, j.agent)); }
+      var started = fmt(j.startedAt || j.queuedAt);
+      var finished = fmt(j.finishedAt);
+      if (started) { meta.appendChild(el("span", null, "Started: ")); meta.lastChild.appendChild(el("b", null, started)); }
+      if (finished) { meta.appendChild(el("span", null, "Finished: ")); meta.lastChild.appendChild(el("b", null, finished)); }
+      if (meta.childNodes.length) card.appendChild(meta);
+
+      if (j.note) card.appendChild(el("p", "jnote", j.note));
+      host.appendChild(card);
+    });
+  }
+
+  function renderRouting(rows) {
+    var host = document.getElementById("routing");
+    host.textContent = "";
+    if (!rows.length) {
+      host.appendChild(el("div", "empty", "No routing rules loaded."));
+      return;
+    }
+    var head = el("div", "rrow head");
+    head.appendChild(el("span", null, "Job"));
+    head.appendChild(el("span", null, "First choice"));
+    head.appendChild(el("span", null, "Fallback"));
+    host.appendChild(head);
+    rows.forEach(function (r) {
+      var row = el("div", "rrow");
+      row.appendChild(el("span", "rtype", r.type));
+      row.appendChild(el("span", "rfirst", r.first));
+      row.appendChild(el("span", "rfall", r.fallback));
+      host.appendChild(row);
+    });
+  }
+
+  function render(data, missing) {
+    var banner = document.getElementById("banner");
+    if (missing) {
+      banner.hidden = false;
+      banner.textContent = "data.json was not found next to this page, so the agents and routing below are built-in defaults and the ledger and jobs are empty.";
+    }
+    renderMeta(data);
+    renderAgents(data.agents && data.agents.length ? data.agents : FALLBACK.agents);
+    renderLedger(data.agents && data.agents.length ? data.agents : FALLBACK.agents);
+    renderJobs(data.jobs || []);
+    renderRouting(data.routing && data.routing.length ? data.routing : FALLBACK.routing);
+    var stamp = document.getElementById("stamp");
+    if (data.generated) stamp.textContent = "Data: " + fmt(data.generated);
+  }
+
+  if (typeof fetch === "function") {
+    fetch("./data.json", { cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function (d) { render(d, false); })
+      .catch(function () { render(FALLBACK, true); });
+  } else {
+    render(FALLBACK, true);
+  }
+})();
+</script>
+</body>
+</html>
