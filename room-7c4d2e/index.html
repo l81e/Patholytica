@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: answers-visible -->
+  <!-- room build: chain-limits -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -847,6 +847,7 @@
           jobs.push(sys(caller + ' called everyone, but only Eyad can call the whole room.'));
           continue;
         }
+        if(String(who ? who.id : token).toLowerCase() === 'instinct'){ chained[k] = 1; continue; }   /* Instinct is his to call, not a link in a chain */
         if(!who){
           jobs.push(sys(caller + ' called ' + token + ', but no agent by that name is in the room.'));
           continue;
@@ -855,6 +856,14 @@
         if(who.status === 'pending'){
           jobs.push(sys(caller + ' called ' + who.name + ', but ' + who.name + ' is not in the room yet.'));
           continue;
+        }
+        if(who.human){
+          var chainRoot = (m.call && calls[m.call] && (calls[m.call].root || m.call)) || null;
+          var already = Object.keys(calls).some(function(k2){
+            var c2 = calls[k2] || {};
+            return String(c2.agent) === String(who.id) && chainRoot && String(c2.root || '') === String(chainRoot);
+          });
+          if(already){ chained[k] = 1; continue; }   /* a chain reaches instinct2 once */
         }
         if(muted[who.id]){
           jobs.push(sys(caller + ' called ' + who.name + ', but ' + who.name + ' is muted, so the call did not go through.'));
