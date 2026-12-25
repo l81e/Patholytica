@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: chain-grace -->
+  <!-- room build: menu-tasks -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -177,6 +177,14 @@
   .tblock + .tblock{margin-top:9px; padding-top:9px; border-top:1px solid var(--hair)}
   .taskline .aw{font-weight:600; font-size:12px}
   .taskline .as{font-size:10px; letter-spacing:.04em; color:#6e6656; margin-right:7px}
+  .tl{margin:0}
+  .trow{display:flex; align-items:baseline; gap:10px; width:100%; background:none; border:0; padding:9px 0 2px; text-align:left; color:var(--text); font:inherit}
+  .trow .tt{font-size:13.5px; font-weight:600; flex:1; min-width:0}
+  .trow .tn{font-size:11px; color:var(--dim); font-variant-numeric:tabular-nums; flex:none}
+  .trow .cr{font-size:11px; color:#5f584b; flex:none}
+  .tmeta{font-size:11px; color:#6e6656; padding:0 0 8px; border-bottom:1px solid var(--hair)}
+  .tmeta .sep{color:#433d31}
+  .steps.full{max-height:none; overflow:visible; margin:7px 0 10px}
   .taskline.on{display:block}
   .taskline .th{display:flex; align-items:baseline; gap:8px; margin-bottom:6px}
   .taskline .th b{color:var(--gold); font-size:9.5px; letter-spacing:.1em; text-transform:uppercase}
@@ -231,6 +239,9 @@
     <button class="done" id="sheetDone">Done</button>
   </div>
 
+  <h2 id="tasksH" style="display:none">Ongoing tasks</h2>
+  <div id="tasklist" class="tl"></div>
+
   <div id="ownerOnly">
     <h2>Agents</h2>
     <div class="chips" id="chips"></div>
@@ -276,6 +287,7 @@
   var lastJson = '';
   var nearBottom = true;
   var pending = null;
+  var openTask = null;
 
   var $ = function(id){ return document.getElementById(id); };
   var logEl = $('log'), mainEl = $('main');
@@ -517,6 +529,44 @@
     } else {
       $('taskline').className = 'taskline';
       $('taskline').innerHTML = '';
+    }
+
+
+    /* menu: every ongoing task, with its own checklist on tap */
+    var tlEl = $('tasklist'), thEl = $('tasksH');
+    if(openTasks.length){
+      thEl.style.display = '';
+      tlEl.innerHTML = openTasks.map(function(open){
+        var steps = open.steps || {};
+        var keys = Object.keys(steps).sort();
+        var doneCount = keys.filter(function(k){ return steps[k] && steps[k].done === true; }).length;
+        var names = (open.roster || []).map(function(id){
+          return '<span style="color:' + colour(id) + '">' + esc(nameOfAgent(id)) + '</span>';
+        }).join('<span class="sep">, </span>');
+        var expanded = (openTask === open._id);
+        var rows = '';
+        if(expanded){
+          var currentSet = false;
+          rows = keys.length ? ('<ul class="steps full">' + keys.map(function(k){
+            var st = steps[k] || {};
+            var done = st.done === true;
+            var cls = done ? 'sdone' : (currentSet ? '' : 'now');
+            if(!done && !currentSet) currentSet = true;
+            return '<li class="' + cls + '"><span class="bx">' + (done ? '&#10003;' : '') + '</span>' +
+                   '<span class="lbl">' + esc(st.label || k) + '</span>' +
+                   (cls === 'now' ? '<span class="nowtag">now</span>' : '') + '</li>';
+          }).join('') + '</ul>') : '<p class="hint" style="margin:2px 0 10px">No steps on this task yet.</p>';
+        }
+        return '<button type="button" class="trow" data-task="' + esc(open._id) + '">' +
+          '<span class="tt">' + esc(open.title || 'Untitled task') + '</span>' +
+          '<span class="cr">' + (expanded ? '\u2212' : '+') + '</span>' +
+          '<span class="tn">' + (keys.length ? (doneCount + '/' + keys.length) : '0/0') + '</span>' +
+          '</button>' +
+          '<div class="tmeta">' + (names || 'nobody on it yet') + '</div>' + rows;
+      }).join('');
+    } else {
+      thEl.style.display = 'none';
+      tlEl.innerHTML = '';
     }
 
     var ended = (state.controls && state.controls.ended) || {};
@@ -862,6 +912,13 @@
   }
   $('menuBtn').addEventListener('click', function(){ sheetOpen(!$('sheet').classList.contains('on')); });
   $('sheetDone').addEventListener('click', function(){ sheetOpen(false); });
+  $('tasklist').addEventListener('click', function(e){
+    var b = e.target && e.target.closest ? e.target.closest('.trow') : null;
+    if(!b) return;
+    var k = b.getAttribute('data-task');
+    openTask = (openTask === k) ? null : k;
+    render();
+  });
   $('backdrop').addEventListener('click', function(){ sheetOpen(false); });
 
   $('chips').addEventListener('click', function(ev){
