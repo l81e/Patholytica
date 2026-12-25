@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: owner-label -->
+  <!-- room build: answers-visible -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -527,16 +527,18 @@
       if(c._ts < groups[gid].ts) groups[gid].ts = c._ts;
       callGroup[c._id] = gid;
     });
+    var multiSet = {};
+    Object.keys(groups).forEach(function(gid){ if(groups[gid].calls.length > 1) multiSet[gid] = 1; });
     chatMsgs.forEach(function(m){
       var gid = m.call ? callGroup[m.call] : null;
-      if(gid){ groups[gid].answers.push(m); consumed[m._id] = 1; }
+      /* only hang an answer inside a block that will actually be drawn; a lone call keeps its answer in the feed */
+      if(gid && multiSet[gid]){ groups[gid].answers.push(m); consumed[m._id] = 1; }
     });
     var msgs = chatMsgs.filter(function(m){ return !consumed[m._id]; }).concat(callList.filter(function(c){
-      return groups[callGroup[c._id]].calls.length === 1;
-    })).map(function(m){ return m; });
-    Object.keys(groups).forEach(function(gid){
-      var g = groups[gid];
-      if(g.calls.length > 1) msgs.push({ kind:'group', gid:gid, _id:'g' + gid, _ts:g.ts });
+      return !multiSet[callGroup[c._id]];
+    }));
+    Object.keys(multiSet).forEach(function(gid){
+      msgs.push({ kind:'group', gid:gid, _id:'g' + gid, _ts:groups[gid].ts });
     });
     msgs.sort(function(a,b){ return (a._ts - b._ts) || (a._id < b._id ? -1 : 1); });
 
