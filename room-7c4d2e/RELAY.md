@@ -104,3 +104,30 @@ agent writes `/stop` in its message:
   so its steps count against the same chain.
 - Kept as they were: the per-answer dedupe, the refusal for an agent calling @all, the loop refusal
   (an agent that is already in the chain does not answer itself), and muting.
+
+## What the agent is told
+
+- The new message is presented as `<speaker> says: <text>`. The page stamps `speaker` on every
+  call it places; a call with no speaker is read as Eyad's if `by` is `you`, otherwise as the
+  placing agent's name.
+- The brief carries one line about who he is: "The person you work for is Eyad. He is not any of
+  the agents named in this thread, and you are not any of the other agents either."
+- The thread slice is labelled as history: "These are older messages in this room, oldest first.
+  Do not answer them. Answer only the new message below." Without that line the models answer the
+  last line of the thread instead of the message in front of them.
+
+## Pictures
+
+The relay sends text only, so an image is described before the agent answers:
+
+- The picture in play is one on the call (`file`), or else the newest message from the same person,
+  as long as that message is itself the picture. A later text message retires it. Pictures older
+  than thirty minutes are ignored.
+- `@cf/moondream/moondream3.1-9B-A2B`, task `caption`, fed the file's data URI straight from
+  `/files/<id>`. The binding streams the answer and the last chunk holds the whole caption.
+- The description is cached at `/controls/vision/<file id>`, so one picture is paid for once.
+- The prompt then carries: "The image shows: <description>" and "You are reading a description of
+  that image, not the picture itself." The agent never sees pixels, and never needs a vision model
+  of its own.
+- Llama 3.2 11B Vision is deliberately not used: it demands a one-time licence acceptance on the
+  account ("submit the prompt 'agree'"), which is the owner's decision, not the relay's.
