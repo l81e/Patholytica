@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: wave-lines -->
+  <!-- room build: wave-lines2 -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -567,14 +567,21 @@
       msgs.forEach(function(m){
         if(m.kind !== 'sys' && m.agent !== 'system') return;
         var t = String(m.text || '');
-        if(!/no lane took it|not in the room yet|is muted|failed|expired/i.test(t)) return;
-        var hit = t.match(failRe);
-        if(!hit) return;
-        var who = String(hit[1] || '').trim();
-        var why = String(hit[2] || '').trim().toLowerCase();
-        var kind = /no lane/.test(why) ? 'no lane took them in time'
-                 : (/not in the room/.test(why) ? 'not in the room yet'
-                 : (/muted/.test(why) ? 'muted' : 'the provider did not answer'));
+        var hit = t.match(failRe), who = '', why = '', kind = '';
+        if(hit){
+          who = String(hit[1] || '').trim();
+          why = String(hit[2] || '').trim().toLowerCase();
+          kind = /no lane/.test(why) ? 'no lane took them in time'
+               : (/not in the room/.test(why) ? 'not in the room yet'
+               : (/muted/.test(why) ? 'muted' : 'the provider did not answer'));
+        } else {
+          var alt = t.match(/^(.+?) (is signed out in the browser|has no account in the browser|has no reachable site|has used its free messages until .+?), so it cannot answer this one/i);
+          if(!alt) return;
+          who = String(alt[1] || '').trim();
+          kind = /signed out/i.test(alt[2]) ? 'signed out'
+               : (/no account/i.test(alt[2]) ? 'no account'
+               : (/no reachable site/i.test(alt[2]) ? 'no reachable site' : 'out of free messages'));
+        }
         var bucket = kind + '|' + Math.floor((m._ts || 0) / 180000);
         if(!waves[bucket]){ waves[bucket] = { kind:kind, names:[], ts:(m._ts || 0), ids:[] }; order.push(bucket); }
         if(waves[bucket].names.indexOf(who) < 0) waves[bucket].names.push(who);
