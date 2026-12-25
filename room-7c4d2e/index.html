@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: answers-in-block -->
+  <!-- room build: quiet-stops -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -555,15 +555,14 @@
     });
     msgs.sort(function(a,b){ return (a._ts - b._ts) || (a._id < b._id ? -1 : 1); });
 
-    var lastStop = {};
+    /* the /stop closure lines repeat one per answer and say nothing the answer does not: the card carries the state */
     msgs = msgs.filter(function(m){
-      var t = String(m.text || '');
-      if(!(/\/stop|ended the chain/i.test(t)) || (m.kind !== 'sys' && m.agent !== 'system')) return true;
-      var who = t.split(' ')[0] || 'x';
-      var bucket = who + '|' + Math.floor((m._ts || 0) / 90000);
-      if(lastStop[bucket]) return false;
-      lastStop[bucket] = 1;
-      return true;
+      if(m.kind !== 'sys' && m.agent !== 'system') return true;
+      return !(/ended the chain/i.test(String(m.text || '')));
+    });
+    var stoppedCalls = {};
+    chatMsgs.forEach(function(m){
+      if(m.call && /\/stop/i.test(String(m.text || ''))) stoppedCalls[m.call] = 1;
     });
 
     if(!msgs.length){
@@ -578,8 +577,9 @@
           var gcaller = (g.by && g.by !== 'you') ? nameOfAgent(g.by) : me.name;
           var gcol = (g.by && g.by !== 'you') ? colour(g.by) : 'var(--gold)';
           var chips = g.calls.map(function(c){
+            var sw = stateWord(stoppedCalls[c._id] ? 'stopped' : (c.state || 'open'), c);
             return '<span style="color:' + colour(c.agent) + '">' + esc(c.name || c.agent) + '</span>' +
-                   '<span class="s">' + esc(stateWord(c.state || 'open', c)) + '</span>';
+                   '<span class="s">' + esc(sw) + '</span>';
           }).join('');
           var answers = g.answers.sort(function(a,b){ return a._ts - b._ts; }).map(function(a){
             return '<div class="ans"><div class="ah"><span class="an" style="color:' + colour(a.agent) + '">' + esc(a.name || a.agent) + '</span>' +
@@ -593,7 +593,7 @@
             '<div class="tlist">' + chips + '</div>' + answers + '</div>';
         }
         if(m.kind === 'call'){
-          var st = m.state || 'open';
+          var st = stoppedCalls[m._id] ? 'stopped' : (m.state || 'open');
           var label = stateWord(st, m);
           var hp = Number(m.hop) || 0;
           var caller = (m.by && m.by !== 'you') ? nameOfAgent(m.by) : me.name;
