@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: wave-lines2 -->
+  <!-- room build: wave-lines3 -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -563,13 +563,17 @@
     /* a wall of identical failure lines after an @all becomes one line per wave */
     (function(){
       var failRe = /^(?:you called|.+? called) (.+?), but (.+?)[.,]/i;
-      var waves = {}, order = [];
+      var waves = {}, order = [], drop = {};
+      /* @all is not an agent: a call to the whole room is refused, and no failure line may name it */
+      var NOT_AGENT = /^(?:all|everyone|everybody|anyone|anybody|the whole room|whole room|room)$/i;
+      function cleanName(n){ return String(n || '').replace(/^[\s@]+/, '').replace(/[\s.,;:!]+$/, '').trim(); }
       msgs.forEach(function(m){
         if(m.kind !== 'sys' && m.agent !== 'system') return;
         var t = String(m.text || '');
+        if(/only Eyad can call the whole room/i.test(t)){ drop[m._id] = 1; return; }
         var hit = t.match(failRe), who = '', why = '', kind = '';
         if(hit){
-          who = String(hit[1] || '').trim();
+          who = cleanName(hit[1]);
           why = String(hit[2] || '').trim().toLowerCase();
           kind = /no lane/.test(why) ? 'no lane took them in time'
                : (/not in the room/.test(why) ? 'not in the room yet'
@@ -577,14 +581,17 @@
         } else {
           var alt = t.match(/^(.+?) (is signed out in the browser|has no account in the browser|has no reachable site|has used its free messages until .+?), so it cannot answer this one/i);
           if(!alt) return;
-          who = String(alt[1] || '').trim();
+          who = cleanName(alt[1]);
           kind = /signed out/i.test(alt[2]) ? 'signed out'
                : (/no account/i.test(alt[2]) ? 'no account'
                : (/no reachable site/i.test(alt[2]) ? 'no reachable site' : 'out of free messages'));
         }
+        /* never name something that is not an agent */
+        if(!who || NOT_AGENT.test(who)){ drop[m._id] = 1; return; }
+        var lk = who.toLowerCase();
         var bucket = kind + '|' + Math.floor((m._ts || 0) / 180000);
-        if(!waves[bucket]){ waves[bucket] = { kind:kind, names:[], ts:(m._ts || 0), ids:[] }; order.push(bucket); }
-        if(waves[bucket].names.indexOf(who) < 0) waves[bucket].names.push(who);
+        if(!waves[bucket]){ waves[bucket] = { kind:kind, names:[], seen:{}, ts:(m._ts || 0), ids:[] }; order.push(bucket); }
+        if(!waves[bucket].seen[lk]){ waves[bucket].seen[lk] = 1; waves[bucket].names.push(who); }   /* one name, once */
         waves[bucket].ids.push(m._id);
       });
       var collapsed = {};
@@ -592,10 +599,27 @@
         var w = waves[b];
         if(w.names.length < 2) return;    /* a single failure keeps its own line */
         w.ids.forEach(function(id){ collapsed[id] = 1; });
+        /* a wave line whose every named agent has since answered in that block says nothing true: drop it */
+        var g = null, bestD = Infinity;
+        Object.keys(groups).forEach(function(gid){
+          var gr = groups[gid];
+          if(!gr.answers || !gr.answers.length) return;
+          var has = gr.calls.some(function(c){ return w.seen[String(c.agent).toLowerCase()]; });
+          if(!has) return;
+          var d = w.ts - gr.ts;
+          if(d >= 0 && d < bestD){ bestD = d; g = gr; }
+        });
+        if(g && w.names.every(function(n){
+          var lk = n.toLowerCase();
+          return g.answers.some(function(a){ return String(a.agent).toLowerCase() === lk; });
+        })) return;
         msgs.push({ kind:'sys', agent:'system', _id:'wave' + b, _ts:w.ts,
           text:('No answer for ' + w.names.length + ' calls, ' + w.kind + ': ' + w.names.join(', ') + '.') });
       });
-      if(Object.keys(collapsed).length) msgs = msgs.filter(function(m){ return !collapsed[m._id]; });
+      var gone = {};
+      Object.keys(collapsed).forEach(function(k){ gone[k] = 1; });
+      Object.keys(drop).forEach(function(k){ gone[k] = 1; });
+      if(Object.keys(gone).length) msgs = msgs.filter(function(m){ return !gone[m._id]; });
     })();
 
     var stoppedCalls = {};
