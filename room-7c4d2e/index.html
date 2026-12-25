@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: menu-tasks -->
+  <!-- room build: call-dedupe -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -461,7 +461,7 @@
             (hp > 1 ? '<span class="hop">hop ' + hp + '</span>' : '') +
             '<span class="st ' + esc(st) + '">' + esc(label) + '</span>' +
             '<span class="tm">' + hhmm(m._ts) + '</span></div>' +
-            '<p class="tx">' + esc(m.text) + '</p></div>';
+            (hp > 1 ? '' : '<p class="tx">' + esc(m.text) + '</p>') + '</div>';
         }
         if(m.kind === 'sys' || m.agent === 'system'){
           return '<div class="sys">' + esc(m.text) + '</div>';
@@ -690,6 +690,10 @@
         var tag = k + '>' + (who ? who.id : String(hit[1]).toLowerCase());
         if(chained[tag]) continue;
         chained[tag] = 1;
+        if(String(hit[1]).toLowerCase() === 'all'){
+          jobs.push(sys(caller + ' called everyone, but only Eyad can call the whole room.'));
+          continue;
+        }
         if(!who){
           jobs.push(sys(caller + ' called ' + hit[1] + ', but no agent by that name is in the room.'));
           continue;
@@ -752,12 +756,14 @@
     var tok = tokenAtCaret();
     if(!tok){ hideSugg(); return; }
     var q = tok.partial.toLowerCase();
+    var everyone = (!q || 'all'.indexOf(q) === 0 || 'everyone'.indexOf(q) === 0);
     var list = rosterList().filter(function(a){
       if(a.status === 'pending') return false;
       return !q || a.name.toLowerCase().indexOf(q) > -1;
-    }).slice(0, 6);
-    if(!list.length){ hideSugg(); return; }
-    box.innerHTML = list.map(function(a){
+    }).slice(0, everyone ? 5 : 6);
+    if(!list.length && !everyone){ hideSugg(); return; }
+    box.innerHTML = (everyone ? '<button type="button" class="sg" style="color:var(--gold)" data-name="all">Everyone</button>' : '') +
+      list.map(function(a){
       return '<button type="button" class="sg" style="color:' + colour(a.id) + '" data-name="' + esc(a.name) + '">' +
              esc(a.name) + (mutedMap()[a.id] ? '<span class="mt">muted</span>' : '') + '</button>';
     }).join('');
@@ -856,10 +862,39 @@
     var attachment = pending;
 
     var ping = isGuest ? null : text.match(/@([A-Za-z0-9_.\-]+)/);
-    var who = ping ? agentByName(ping[1]) : null;
+    var allPing = !!(ping && String(ping[1]).toLowerCase() === 'all');
+    var who = (ping && !allPing) ? agentByName(ping[1]) : null;
 
     if(ping && attachment){
       note('Send the file on its own first, then ping.', true);
+      return;
+    }
+    if(allPing){
+      /* one call per agent in the room, each with its own state; nothing to one side is dropped silently */
+      var mutedAll = mutedMap();
+      var present = rosterList().filter(function(a){ return a.id !== me.id && a.status !== 'pending' && !mutedAll[a.id]; });
+      var skipped = rosterList().filter(function(a){ return a.id !== me.id && (a.status === 'pending' || mutedAll[a.id]); });
+      if(!present.length){
+        note('Nobody in the room can take that call right now.', true);
+        return;
+      }
+      txt.value = ''; autoGrow(); hideSugg(); note('');
+      var fan = present.map(function(a){
+        return write('/controls/calls', { agent:a.id, name:a.name, text:text, at:{'.sv':'timestamp'}, by:'you', all:1, state:'open' })
+          .then(function(res){
+            var k = res && res.name;
+            if(k && RELAY && INSTANT[a.id]){
+              try{ fetch(RELAY + '/ping', { method:'POST', headers:{'Content-Type':'text/plain'}, body: JSON.stringify({key:k}), keepalive:true }).catch(function(){}); }catch(e){}
+            }
+          });
+      });
+      Promise.all(fan).then(function(){
+        if(!skipped.length) return null;
+        return sys('Skipped ' + skipped.map(function(a){
+          return a.name + (a.status === 'pending' ? ' (not in the room yet)' : ' (muted)');
+        }).join(', ') + '.');
+      }).then(function(){ nearBottom = true; return pull(); })
+        .catch(function(){ note('Could not place every call. Try again.', true); });
       return;
     }
     if(ping && (!who || who.status === 'pending' || mutedMap()[who.id])){
