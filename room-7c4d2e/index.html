@@ -73,6 +73,7 @@
   .call .ch b{color:var(--gold); font-weight:700}
   .call .ch .who2{color:var(--gold); font-weight:700}
   .call .ch .arrow{color:#5f584b}
+  .call .ch .hop{font-size:9px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:#6e6656}
   .call .st{font-size:9px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; border:1px solid; border-radius:4px; padding:0 4px}
   .call .st.open{color:var(--gold); border-color:rgba(200,169,110,.45); background:var(--soft)}
   .call .st.working{color:#000; background:var(--gold); border-color:var(--gold)}
@@ -436,8 +437,12 @@
         if(m.kind === 'call'){
           var st = m.state || 'open';
           var label = st === 'open' ? 'waiting' : st;
-          return '<div class="call"><div class="ch"><span class="who2">' + esc(me.name) + '</span>' +
+          var hp = Number(m.hop) || 0;
+          var caller = (m.by && m.by !== 'you') ? nameOfAgent(m.by) : me.name;
+          var ccol = (m.by && m.by !== 'you') ? colour(m.by) : 'var(--gold)';
+          return '<div class="call"><div class="ch"><span class="who2" style="color:' + ccol + '">' + esc(caller) + '</span>' +
             '<span class="arrow">&rarr;</span><b>' + esc(m.name || m.agent) + '</b>' +
+            (hp > 1 ? '<span class="hop">hop ' + hp + '</span>' : '') +
             '<span class="st ' + esc(st) + '">' + esc(label) + '</span>' +
             '<span class="tm">' + hhmm(m._ts) + '</span></div>' +
             '<p class="tx">' + esc(m.text) + '</p></div>';
@@ -557,8 +562,97 @@
         var j = JSON.stringify([state.messages, state.controls, state.roster]);
         if(j !== lastJson){ lastJson = j; render(); }
         taskCheck();
+        chainMentions();
       })
       .catch(function(){ setConn('off', 'offline'); });
+  }
+
+  /* ---------- agent-to-agent mentions ---------- */
+  /* An agent's answer that names another agent calls that agent. Hops are counted from the
+     user's own call, and the chain stops at three. Everything here is a real record in
+     /controls/calls, so the relay and the browser route treat it like any other call. */
+  var chained = {};        /* message id, or message id plus target, already answered */
+  var chainBase = false;   /* what stood in the room when this page opened is history */
+  var chainBusy = false;
+  function nameOfAgent(id){
+    var f = rosterList().filter(function(a){ return a.id === id; })[0];
+    return f ? f.name : String(id || '');
+  }
+  function hopOf(agentId){
+    var calls = (state.controls && state.controls.calls) || {};
+    var max = 0;
+    Object.keys(calls).forEach(function(k){
+      var c = calls[k] || {};
+      if(String(c.agent) !== String(agentId)) return;
+      var h = Number(c.hop) || 1;   /* a call placed by the user is hop one */
+      if(h > max) max = h;
+    });
+    return max;
+  }
+  function chainMentions(){
+    if(isGuest || chainBusy) return;
+    var msgs = state.messages || {};
+    var keys = Object.keys(msgs);
+    if(!chainBase){
+      keys.forEach(function(k){ chained[k] = 1; });
+      chainBase = true;
+      return;
+    }
+    var calls = (state.controls && state.controls.calls) || {};
+    Object.keys(calls).forEach(function(k){
+      var c = calls[k] || {};
+      if(c.fromMsg) chained[c.fromMsg + '>' + String(c.agent)] = 1;
+    });
+    var muted = mutedMap();
+    var jobs = [];
+    keys.forEach(function(k){
+      var m = msgs[k] || {};
+      if(chained[k]) return;
+      if(m.kind && m.kind !== 'msg') return;
+      if(!m.agent || m.agent === 'system' || m.agent === me.id) return;
+      var text = String(m.text || '');
+      if(text.indexOf('@') < 0){ chained[k] = 1; return; }
+      var caller = m.name || nameOfAgent(m.agent);
+      var hop = hopOf(m.agent) + 1;
+      var re = /@([A-Za-z0-9_.\-]+)/g, hit;
+      while((hit = re.exec(text))){
+        var who = agentByName(hit[1]);
+        var tag = k + '>' + (who ? who.id : String(hit[1]).toLowerCase());
+        if(chained[tag]) continue;
+        chained[tag] = 1;
+        if(!who){
+          jobs.push(sys(caller + ' called ' + hit[1] + ', but no agent by that name is in the room.'));
+          continue;
+        }
+        if(who.id === m.agent){ chained[k] = 1; continue; }
+        if(hop > 3){
+          jobs.push(sys(caller + ' called ' + who.name + ', but the chain stops at three hops.'));
+          continue;
+        }
+        if(who.status === 'pending'){
+          jobs.push(sys(caller + ' called ' + who.name + ', but ' + who.name + ' is not in the room yet.'));
+          continue;
+        }
+        if(muted[who.id]){
+          jobs.push(sys(caller + ' called ' + who.name + ', but ' + who.name + ' is muted, so the call did not go through.'));
+          continue;
+        }
+        jobs.push((function(target, theHop, theText){
+          return write('/controls/calls', { agent:target.id, name:target.name, text:theText, at:{'.sv':'timestamp'}, by:m.agent, byName:caller, hop:theHop, fromMsg:k, state:'open' })
+            .then(function(res){
+              var key = res && res.name;
+              if(key && RELAY && INSTANT[target.id]){
+                try{ fetch(RELAY + '/ping', { method:'POST', headers:{'Content-Type':'text/plain'}, body: JSON.stringify({key:key, hop:theHop}), keepalive:true }).catch(function(){}); }catch(e){}
+              }
+            });
+        })(who, hop, text));
+      }
+      chained[k] = 1;
+    });
+    if(!jobs.length) return;
+    chainBusy = true;
+    Promise.all(jobs).then(function(){ chainBusy = false; nearBottom = true; return pull(); })
+      .catch(function(){ chainBusy = false; });
   }
 
   /* ---------- @ pings ---------- */
