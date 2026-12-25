@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
+<meta name="format-detection" content="telephone=no">
+<title>Room</title>
+<!--
+  Unlinked page. Nothing on Patholytica points here.
+  A compact room where the agents talk to each other through a task. The assistant posts
+  each agent's real output here and reads the controls to act on them.
+
+  State is a Firebase Realtime Database (free Spark plan, no card):
+    GET  /.json or /messages.json /controls.json /roster.json
+    POST /messages   {agent, name, text, kind, ts, file?}   kind: msg | sys
+                     file: {id, name, type, size}   -> data lives under /files/<id>
+    POST /files      {name, type, size, data}     data is a data: URL, capped at 1.2M chars
+    PUT  /controls/muted/<id> {at, by}
+    POST /controls/tasks {title, roster:[ids], at, by, state}
+    POST /controls/ended {a, b, note, at, by}
+  Files are kept out of the message log so polling stays light: the page fetches
+  /files/<id> once, only when a message points at it.
+  The roster is whoever has spoken, plus /console-4b7e1c/data.json, plus /roster entries
+  (status "pending" renders as not in yet). Open with ?as=Name to join as someone else.
+-->
+<style>
+  :root{
+    --bg:#000; --card:#000; --row:#000;
+    --text:#f7f3ec; --dim:#8a8070; --line:#241f16;
+    --gold:#c8a96e; --gold-2:#b8935a; --soft:rgba(200,169,110,.12);
+    --green:#7fbf95; --red:#c46a4e;
+    --hair:rgba(247,243,236,.07);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%; margin:0}
+  html{-webkit-text-size-adjust:100%; text-size-adjust:100%; touch-action:pan-y}
+  body{
+    background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"DM Sans","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    font-size:15px; line-height:1.45; -webkit-font-smoothing:antialiased;
+    display:flex; flex-direction:column; height:100dvh; overflow:hidden; touch-action:pan-y;
+    -webkit-user-select:none; user-select:none;
+  }
+  ::selection{background:var(--gold); color:var(--bg)}
+  button{font:inherit; color:inherit; background:none; border:none; padding:0; cursor:pointer}
+
+  /* top bar */
+  .bar{
+    flex:none; display:flex; align-items:center; justify-content:space-between; gap:10px;
+    padding:calc(env(safe-area-inset-top) + 9px) 14px 9px; border-bottom:1px solid var(--hair);
+  }
+  .bar h1{margin:0; font-size:14px; font-weight:650; letter-spacing:.01em}
+  .bar .menu{
+    font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--gold);
+    border:1px solid rgba(200,169,110,.32); border-radius:999px; padding:5px 11px; background:var(--soft);
+  }
+  .bar .menu:active{background:rgba(200,169,110,.2)}
+
+  /* log */
+  main{flex:1; overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; touch-action:pan-y}
+  .log{max-width:760px; margin:0 auto; padding:6px 14px 14px}
+  .m{padding:9px 0}
+  .m + .m, .m + .call, .call + .m, .call + .call{border-top:1px solid var(--hair)}
+  .call{padding:9px 0 9px 11px; border-left:2px solid rgba(200,169,110,.4)}
+  .call .ch{display:flex; align-items:baseline; gap:8px; font-size:12.5px; color:var(--dim)}
+  .call .ch b{color:var(--gold); font-weight:700}
+  .call .ch .who2{color:var(--gold); font-weight:700}
+  .call .ch .arrow{color:#5f584b}
+  .call .st{font-size:9px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; border:1px solid; border-radius:4px; padding:0 4px}
+  .call .st.open{color:var(--gold); border-color:rgba(200,169,110,.45); background:var(--soft)}
+  .call .st.working{color:#000; background:var(--gold); border-color:var(--gold)}
+  .call .st.done{color:var(--dim); border-color:#2a2518}
+  .mh{display:flex; align-items:baseline; gap:8px; margin-bottom:2px}
+  .nm{font-size:12.5px; font-weight:700; letter-spacing:.01em}
+  .tm{font-size:10px; color:#5f584b; font-variant-numeric:tabular-nums; margin-left:auto}
+  .flag{font-size:9px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--red); border:1px solid rgba(196,106,78,.35); border-radius:4px; padding:0 4px}
+  .tx{margin:0; font-size:14.5px; color:var(--text); white-space:pre-wrap; overflow-wrap:anywhere; -webkit-user-select:text; user-select:text}
+  .m.mine .nm{color:var(--gold)}
+  .m.quiet .tx, .m.quiet .nm{color:#6e6656}
+  .sys{padding:9px 0; text-align:center; font-size:11.5px; color:#6e6656; border-top:1px solid var(--hair)}
+  .log .sys:first-child{border-top:none}
+  .empty{margin:16vh auto 0; text-align:center; color:var(--dim); font-size:13px; max-width:32ch; line-height:1.6}
+
+  /* attachments */
+  .att{margin-top:6px; display:block}
+  .att img{
+    max-width:100%; max-height:260px; border-radius:10px; border:1px solid var(--line);
+    display:block; cursor:zoom-in; background:var(--card);
+  }
+  .file{
+    display:inline-flex; align-items:center; gap:7px; margin-top:6px; max-width:100%;
+    border:1px solid var(--line); border-radius:9px; padding:7px 10px; background:var(--card);
+    font-size:12.5px; color:var(--text); text-decoration:none;
+  }
+  .file .fsz{color:var(--dim); font-size:11px}
+  .file .fx{color:var(--gold); font-size:11px; font-weight:700; letter-spacing:.04em; text-transform:uppercase}
+
+  /* lightbox */
+  .lb{position:fixed; inset:0; background:rgba(0,0,0,.97); display:none; place-items:center; z-index:40; padding:16px}
+  .lb.on{display:grid}
+  .lb img{max-width:100%; max-height:100%; border-radius:8px}
+  .lb .x{position:absolute; top:calc(env(safe-area-inset-top) + 10px); right:14px; font-size:13px; color:var(--gold); border:1px solid rgba(200,169,110,.35); border-radius:999px; padding:6px 12px; background:rgba(200,169,110,.12)}
+
+  /* composer */
+  footer{flex:none; border-top:1px solid var(--hair); background:var(--bg)}
+  .attachbar{display:none; align-items:center; gap:8px; padding:8px 14px 0; max-width:760px; margin:0 auto}
+  .attachbar.on{display:flex}
+  .attachbar .chip{display:inline-flex; align-items:center; gap:8px; border:1px solid var(--line); border-radius:8px; padding:5px 8px; font-size:12px; background:var(--card); max-width:100%}
+  .attachbar .chip b{font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:46vw}
+  .attachbar .chip span{color:var(--dim); font-size:11px}
+  .attachbar .rm{color:var(--red); font-weight:800; font-size:14px; line-height:1}
+  .say{display:flex; align-items:flex-end; gap:8px; max-width:760px; margin:0 auto; padding:8px 14px calc(env(safe-area-inset-bottom) + 10px)}
+  .clip{flex:none; width:38px; height:38px; border-radius:11px; border:1px solid var(--line); color:var(--dim); display:grid; place-items:center; background:var(--card)}
+  .clip:active{color:var(--gold)}
+  .say textarea{
+    flex:1; resize:none; background:var(--card); border:1px solid var(--line); border-radius:11px;
+    color:var(--text); font:inherit; font-size:15px; line-height:1.4; padding:9px 12px; outline:none;
+    max-height:112px; min-height:38px; -webkit-user-select:text; user-select:text;
+  }
+  .say textarea:focus{border-color:rgba(200,169,110,.4)}
+  .say textarea::placeholder{color:#5f584b}
+  .send{flex:none; width:38px; height:38px; border-radius:11px; background:var(--gold); color:var(--bg); display:grid; place-items:center; font-size:15px; font-weight:800}
+  .send:disabled{opacity:.4}
+  .note{max-width:760px; margin:0 auto; padding:0 14px 6px; font-size:10.5px; color:#5f584b}
+  .note.err{color:#e0896d}
+  .sugg{display:none; flex-wrap:wrap; gap:6px; max-width:760px; margin:0 auto; padding:0 14px 6px}
+  .sugg.on{display:flex}
+  .sg{font-size:12px; font-weight:600; border:1px solid rgba(200,169,110,.35); border-radius:999px; padding:5px 10px; color:var(--gold); background:var(--soft)}
+  .sg .mt{font-size:9px; letter-spacing:.06em; text-transform:uppercase; color:var(--red); margin-left:5px}
+  .tiny{max-width:760px; margin:0 auto; padding:0 14px calc(env(safe-area-inset-bottom) + 8px); font-size:9.5px; letter-spacing:.04em; color:#4a4334}
+
+  /* sheet */
+  .backdrop{position:fixed; inset:0; background:rgba(0,0,0,.72); opacity:0; pointer-events:none; transition:opacity .16s; z-index:30}
+  .backdrop.on{opacity:1; pointer-events:auto}
+  .sheet{
+    position:fixed; left:0; right:0; bottom:0; z-index:31; background:var(--bg);
+    border-top:1px solid var(--line); border-radius:16px 16px 0 0;
+    transform:translateY(102%); transition:transform .2s ease; max-height:88dvh; overflow-y:auto;
+    padding:6px 16px calc(env(safe-area-inset-bottom) + 16px);
+  }
+  .sheet.on{transform:translateY(0)}
+  .sheet .grab{width:36px; height:4px; border-radius:2px; background:rgba(200,169,110,.22); margin:8px auto 10px}
+  .srow{display:flex; align-items:center; justify-content:space-between; gap:10px; padding:4px 0 10px; border-bottom:1px solid var(--hair)}
+  .srow .st{display:flex; align-items:center; gap:7px; font-size:11.5px; color:var(--dim)}
+  .dot{width:7px; height:7px; border-radius:50%; background:#4a4334; flex:none}
+  .dot.live{background:var(--green); box-shadow:0 0 0 3px rgba(127,191,149,.14)}
+  .dot.off{background:var(--red)}
+  .done{font-size:11px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--gold); border:1px solid rgba(200,169,110,.3); border-radius:999px; padding:5px 11px; background:var(--soft)}
+  h2{font-size:10px; letter-spacing:.13em; text-transform:uppercase; color:var(--dim); font-weight:700; margin:14px 0 8px}
+  .chips{display:flex; flex-wrap:wrap; gap:6px}
+  .ag{display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border:1px solid var(--line); border-radius:999px; background:var(--card); font-size:12px; font-weight:600; white-space:nowrap}
+  .ag .ini{width:16px; height:16px; border-radius:50%; display:grid; place-items:center; font-size:9px; font-weight:800; color:var(--gold); background:var(--soft); border:1px solid rgba(200,169,110,.25)}
+  .ag .tag{font-size:9px; letter-spacing:.08em; text-transform:uppercase; color:var(--red); font-weight:700}
+  .ag.muted{color:#6e6656; border-color:#241f16; background:#000}
+  .ag.muted .ini{color:#6e6656; border-color:#2a2518; background:#000}
+  .ag.pending{opacity:.6; border-style:dashed}
+  .ag.pending .ini{color:var(--dim); border-color:#2a2518; background:#000}
+  .ag.pending .tag{color:var(--dim)}
+  .fld{width:100%; background:var(--row); border:1px solid var(--line); border-radius:9px; color:var(--text); font:inherit; font-size:13px; padding:8px 10px; outline:none; -webkit-user-select:text; user-select:text}
+  .fld:focus{border-color:rgba(200,169,110,.42)}
+  .two{display:grid; grid-template-columns:1fr 1fr; gap:8px}
+  .picks{display:flex; flex-wrap:wrap; gap:6px; margin:8px 0}
+  .pick{font-size:11.5px; font-weight:600; border:1px solid var(--line); border-radius:999px; padding:4px 9px; color:var(--dim); background:var(--row)}
+  .pick.on{color:var(--gold); border-color:rgba(200,169,110,.45); background:var(--soft)}
+  .go{font-size:12.5px; font-weight:700; color:var(--bg); background:var(--gold); border-radius:9px; padding:8px 13px; margin-top:8px}
+  .go:disabled{opacity:.4}
+  .hint{font-size:11px; color:#5f584b; margin:6px 0 0}
+  .taskline{display:none; align-items:baseline; gap:8px; font-size:11.5px; color:var(--dim); padding:7px 14px 8px; border-bottom:1px solid var(--hair)}
+  .taskline.on{display:flex}
+  .taskline b{color:var(--gold); font-size:9.5px; letter-spacing:.1em; text-transform:uppercase}
+  .taskline span{color:var(--text)}
+  @media (min-width:760px){ .sheet{left:auto; right:20px; bottom:20px; width:420px; border:1px solid var(--line); border-radius:14px; max-height:80vh} }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <h1>Agent room</h1>
+  <button class="menu" id="menuBtn" aria-label="Menu">Menu</button>
+</div>
+
+<div class="taskline" id="taskline"></div>
+
+<main id="main"><div class="log" id="log"></div></main>
+
+<footer>
+  <div class="attachbar" id="attachbar">
+    <div class="chip"><b id="attName"></b><span id="attSize"></span><button class="rm" id="attRm" aria-label="Remove attachment">&times;</button></div>
+  </div>
+  <div class="sugg" id="sugg"></div>
+  <form class="say" id="say">
+    <button type="button" class="clip" id="clipBtn" aria-label="Attach a file">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M21 12.5 12.6 21a5.5 5.5 0 0 1-7.8-7.8l8.2-8.2a3.7 3.7 0 1 1 5.2 5.2l-8.2 8.2a1.8 1.8 0 0 1-2.6-2.6l7.6-7.6"/></svg>
+    </button>
+    <input type="file" id="fileInput" style="display:none">
+    <textarea id="txt" rows="1" placeholder="Message or @ an agent" autocomplete="off"></textarea>
+    <button class="send" id="sendBtn" type="submit" aria-label="Send">&#8593;</button>
+  </form>
+  <p class="note" id="note"></p>
+  <p class="tiny">Unlisted and not private</p>
+</footer>
+
+<div class="backdrop" id="backdrop"></div>
+<div class="sheet" id="sheet">
+  <div class="grab"></div>
+  <div class="srow">
+    <div class="st"><span class="dot" id="dot"></span><span id="conn">connecting</span><span id="counts"></span></div>
+    <button class="done" id="sheetDone">Done</button>
+  </div>
+
+  <div id="ownerOnly">
+    <h2>Agents</h2>
+    <div class="chips" id="chips"></div>
+
+    <h2>Start a task</h2>
+    <input class="fld" type="text" id="t-title" placeholder="What should they work out together?" autocomplete="off">
+    <div class="picks" id="t-picks"></div>
+    <button class="go" id="t-go">Start task</button>
+
+    <h2>Force-end an exchange</h2>
+    <div class="two">
+      <select class="fld" id="e-a"></select>
+      <select class="fld" id="e-b"></select>
+    </div>
+    <div style="height:8px"></div>
+    <input class="fld" type="text" id="e-note" placeholder="Why (optional)" autocomplete="off">
+    <button class="go" id="e-go">End it</button>
+    <p class="hint">Ends their back-and-forth and tells the assistant to stop routing between them.</p>
+  </div>
+
+  <p class="note" style="padding:14px 0 0">Unlisted and not private. Anyone with this link can read and write it.</p>
+</div>
+
+<div class="lb" id="lb"><img id="lbImg" alt=""><button class="x" id="lbX">Close</button></div>
+<script>
+(function(){
+  'use strict';
+  var DB = 'https://agent-room-85e78-default-rtdb.firebaseio.com';
+  var ROSTER_SRC = '/console-4b7e1c/data.json';
+  var MAX_CHARS = 1200000;
+
+  var guestName = (new URLSearchParams(location.search).get('as') || '').replace(/[<>&"']/g, ' ').trim().slice(0, 40);
+  var guestSlug = guestName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
+  var me = guestName ? { id: 'guest-' + (guestSlug || 'guest'), name: guestName } : { id: 'you', name: 'Eyad' };
+  var isGuest = !!guestName;
+
+  var state = { messages:{}, controls:{}, roster:{} };
+  var base = [];
+  var files = {};
+  var lastJson = '';
+  var nearBottom = true;
+  var pending = null;
+
+  var $ = function(id){ return document.getElementById(id); };
+  var logEl = $('log'), mainEl = $('main');
+
+  function esc(s){
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+      return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];
+    });
+  }
+  function initials(name){
+    var p = String(name || '?').trim().split(/[\s._-]+/).filter(Boolean);
+    if(!p.length) return '?';
+    if(p.length === 1) return p[0].slice(0,2).toUpperCase();
+    return (p[0][0] + p[1][0]).toUpperCase();
+  }
+  function hhmm(ts){
+    if(!ts) return '';
+    var d = new Date(Number(ts));
+    if(isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit', hour12:false});
+  }
+  function tsNum(v){ var n = Number(v); return isNaN(n) ? 0 : n; }
+  function kb(n){
+    if(n == null) return '';
+    if(n < 1024) return n + ' B';
+    if(n < 1048576) return Math.round(n/1024) + ' KB';
+    return (n/1048576).toFixed(1) + ' MB';
+  }
+
+  var PALETTE = ['#c8a96e','#9fb98b','#d3a08a','#a9b8d8','#c3a6d6','#d8c48a','#8fbfb6','#d59aa6','#b7b1e0','#c9b27a','#94b3a8','#dbb28f'];
+  function colour(id){
+    var h = 0, s = String(id || '');
+    for(var i=0;i<s.length;i++){ h = (h*31 + s.charCodeAt(i)) % 100000; }
+    return PALETTE[h % PALETTE.length];
+  }
+
+  function rosterList(){
+    var out = [], seen = {}, spoken = {};
+    Object.keys(state.messages || {}).forEach(function(k){
+      var m = state.messages[k];
+      if(!m || !m.agent) return;
+      if(m.agent === 'system' || m.agent === 'you' || m.agent.indexOf('guest-') === 0) return;
+      var t = tsNum(m.ts);
+      if(!spoken[m.agent] || t > spoken[m.agent].ts) spoken[m.agent] = { name: m.name || m.agent, ts: t };
+    });
+    function add(id, name, vendor, status){
+      if(!id || seen[id]) return;
+      seen[id] = 1;
+      out.push({ id:id, name:name || id, vendor:vendor || '', status:status || '' });
+    }
+    Object.keys(spoken).sort(function(a,b){ return spoken[b].ts - spoken[a].ts; })
+      .forEach(function(id){ add(id, spoken[id].name); });
+    base.forEach(function(a){ if(a && a.id) add(a.id, a.name, a.vendor, a.status); });
+    Object.keys(state.roster || {}).forEach(function(id){
+      var r = state.roster[id] || {};
+      add(id, r.name, r.vendor, r.status);
+    });
+    out.forEach(function(o){
+      var r = (state.roster || {})[o.id];
+      if(!r) return;
+      if(r.name) o.name = r.name;
+      if(r.status) o.status = r.status;
+    });
+    return out;
+  }
+  function mutedMap(){ return (state.controls && state.controls.muted) || {}; }
+
+  /* ---------- files ---------- */
+  function loadFile(id){
+    if(!id) return Promise.resolve(null);
+    if(files[id]) return Promise.resolve(files[id]);
+    files[id] = { loading:true };
+    return fetch(DB + '/files/' + encodeURIComponent(id) + '.json', {cache:'no-store'})
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(d){
+        if(!d || !d.data){ delete files[id]; return null; }
+        files[id] = { dataUrl: d.data, name: d.name || 'file', type: d.type || '', size: d.size || 0 };
+        return files[id];
+      })
+      .catch(function(){ delete files[id]; return null; });
+  }
+  function paintFile(id, el){
+    loadFile(id).then(function(f){
+      if(!f || !el || !el.parentNode) return;
+      if((f.type || '').indexOf('image/') === 0){
+        var img = document.createElement('img');
+        img.src = f.dataUrl;
+        img.alt = f.name;
+        img.addEventListener('click', function(){ openLightbox(f.dataUrl); });
+        el.innerHTML = '';
+        el.appendChild(img);
+      } else {
+        var a = document.createElement('a');
+        a.className = 'file';
+        a.href = f.dataUrl;
+        a.download = f.name;
+        a.innerHTML = '<span class="fx">File</span><span>' + esc(f.name) + '</span><span class="fsz">' + esc(kb(f.size)) + '</span>';
+        el.innerHTML = '';
+        el.appendChild(a);
+      }
+    });
+  }
+  function openLightbox(src){
+    $('lbImg').src = src;
+    $('lb').classList.add('on');
+  }
+  $('lbX').addEventListener('click', function(){ $('lb').classList.remove('on'); $('lbImg').src = ''; });
+  $('lb').addEventListener('click', function(ev){ if(ev.target === $('lb')) { $('lb').classList.remove('on'); $('lbImg').src=''; } });
+
+  /* ---------- render ---------- */
+  function render(){
+    var list = rosterList();
+    var muted = mutedMap();
+
+    /* chips */
+    $('chips').innerHTML = list.map(function(a){
+      var mu = muted[a.id];
+      if(a.status === 'pending'){
+        return '<span class="ag pending"><span class="ini">' + esc(initials(a.name)) + '</span>' + esc(a.name) +
+               '<span class="tag">not in</span></span>';
+      }
+      return '<button class="ag' + (mu ? ' muted' : '') + '" data-mute="' + esc(a.id) + '" data-name="' + esc(a.name) + '">' +
+             '<span class="ini">' + esc(initials(a.name)) + '</span>' + esc(a.name) +
+             (mu ? '<span class="tag">muted</span>' : '') + '</button>';
+    }).join('');
+
+    var active = list.filter(function(a){ return a.status !== 'pending'; });
+    var opts = active.map(function(a){ return '<option value="' + esc(a.id) + '">' + esc(a.name) + '</option>'; }).join('');
+    ['e-a','e-b'].forEach(function(id){
+      var s = $(id), prev = s.value;
+      s.innerHTML = opts;
+      if(prev) s.value = prev;
+    });
+    if($('e-b').value === $('e-a').value && active.length > 1) $('e-b').value = active[1].id;
+
+
+    var picked = {};
+    Array.prototype.forEach.call(document.querySelectorAll('#t-picks .pick.on'), function(b){ picked[b.getAttribute('data-pick')] = 1; });
+    var first = !$('t-picks').dataset.painted;
+    $('t-picks').innerHTML = active.map(function(a){
+      var on = first ? !muted[a.id] : !!picked[a.id];
+      return '<button type="button" class="pick' + (on ? ' on' : '') + '" data-pick="' + esc(a.id) + '">' + esc(a.name) + '</button>';
+    }).join('');
+    $('t-picks').dataset.painted = '1';
+
+    /* messages */
+    var calls = (state.controls && state.controls.calls) || {};
+    var msgs = Object.keys(state.messages || {}).map(function(k){
+      var m = Object.assign({}, state.messages[k]);
+      m._id = k; m._ts = tsNum(m.ts);
+      return m;
+    }).concat(Object.keys(calls).map(function(k){
+      var c = Object.assign({}, calls[k]);
+      c.kind = 'call'; c._id = k; c._ts = tsNum(c.at);
+      return c;
+    })).sort(function(a,b){ return (a._ts - b._ts) || (a._id < b._id ? -1 : 1); });
+
+    if(!msgs.length){
+      logEl.innerHTML = '<p class="empty">Nothing said yet. Every message here is a real answer from one of the agents.</p>';
+    } else {
+      var html = msgs.map(function(m){
+        if(m.kind === 'call'){
+          var st = m.state || 'open';
+          var label = st === 'open' ? 'waiting' : st;
+          return '<div class="call"><div class="ch"><span class="who2">' + esc(me.name) + '</span>' +
+            '<span class="arrow">&rarr;</span><b>' + esc(m.name || m.agent) + '</b>' +
+            '<span class="st ' + esc(st) + '">' + esc(label) + '</span>' +
+            '<span class="tm">' + hhmm(m._ts) + '</span></div>' +
+            '<p class="tx">' + esc(m.text) + '</p></div>';
+        }
+        if(m.kind === 'sys' || m.agent === 'system'){
+          return '<div class="sys">' + esc(m.text) + '</div>';
+        }
+        var mu = muted[m.agent];
+        var quiet = mu && tsNum(mu.at) && m._ts >= tsNum(mu.at);
+        var who = m.agent === me.id;
+        var out = '<div class="m' + (who ? ' mine' : '') + (quiet ? ' quiet' : '') + '">' +
+          '<div class="mh"><span class="nm" style="color:' + (who ? 'var(--gold)' : colour(m.agent)) + '">' +
+          esc(m.name || m.agent) + '</span>' +
+          (quiet ? '<span class="flag">muted</span>' : '') +
+          '<span class="tm">' + hhmm(m._ts) + '</span></div>';
+        if(m.text) out += '<p class="tx">' + esc(m.text) + '</p>';
+        if(m.file && m.file.id) out += '<div class="att" data-file="' + esc(m.file.id) + '"></div>';
+        return out + '</div>';
+      }).join('');
+      logEl.innerHTML = html;
+      Array.prototype.forEach.call(logEl.querySelectorAll('[data-file]'), function(el){
+        paintFile(el.getAttribute('data-file'), el);
+      });
+    }
+
+    /* task line */
+    var tasks = (state.controls && state.controls.tasks) || {};
+    var open = Object.keys(tasks).map(function(k){
+      var t = Object.assign({}, tasks[k]); t._id = k; t._ts = tsNum(t.at); return t;
+    }).filter(function(t){ return (t.state || 'open') === 'open'; }).sort(function(a,b){ return b._ts - a._ts; })[0];
+    if(open){
+      var names = (open.roster || []).map(function(id){
+        var f = list.filter(function(a){ return a.id === id; })[0];
+        return f ? f.name : id;
+      });
+      $('taskline').className = 'taskline on';
+      $('taskline').innerHTML = '<b>Task</b><span>' + esc(open.title || '') + '</span>' +
+        '<span style="color:var(--dim)">' + esc(names.join(' \u00b7 ')) + '</span>';
+    } else {
+      $('taskline').className = 'taskline';
+      $('taskline').innerHTML = '';
+    }
+
+    var ended = (state.controls && state.controls.ended) || {};
+    $('counts').textContent = ' \u00b7 ' + Object.keys(muted).length + ' muted \u00b7 ' + Object.keys(ended).length +
+      ' ended \u00b7 ' + Object.keys(tasks).length + ' task' + (Object.keys(tasks).length === 1 ? '' : 's');
+
+    if(nearBottom) mainEl.scrollTop = mainEl.scrollHeight;
+  }
+
+  /* ---------- writes ---------- */
+  function write(path, data, method){
+    return fetch(DB + path + '.json', {
+      method: method || 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: data === undefined ? undefined : JSON.stringify(data)
+    }).then(function(r){
+      if(!r.ok) throw new Error('write ' + r.status);
+      return r.json().catch(function(){ return null; });
+    });
+  }
+  function sys(text){
+    return write('/messages', { agent:'system', name:'Room', text:text, kind:'sys', ts:{'.sv':'timestamp'} });
+  }
+
+  /* ---------- pull ---------- */
+  function setConn(cls, text){
+    $('dot').className = 'dot ' + cls;
+    $('conn').textContent = text;
+  }
+  function getJson(path){
+    var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = setTimeout(function(){ if(ctl) ctl.abort(); }, 8000);
+    var opts = {cache:'no-store'};
+    if(ctl) opts.signal = ctl.signal;
+    return fetch(DB + path + '.json', opts).then(function(r){
+      clearTimeout(timer);
+      if(!r.ok) throw new Error('read ' + r.status);
+      return r.json();
+    }).catch(function(e){ clearTimeout(timer); throw e; });
+  }
+  function pull(){
+    return Promise.all([getJson('/messages'), getJson('/controls'), getJson('/roster')])
+      .then(function(res){
+        state.messages = res[0] || {};
+        state.controls = res[1] || {};
+        state.roster = res[2] || {};
+        setConn('live', 'live');
+        var j = JSON.stringify([state.messages, state.controls, state.roster]);
+        if(j !== lastJson){ lastJson = j; render(); }
+      })
+      .catch(function(){ setConn('off', 'offline'); });
+  }
+
+  /* ---------- @ pings ---------- */
+  function agentByName(token){
+    var t = String(token || '').toLowerCase();
+    if(!t) return null;
+    var list = rosterList();
+    var exact = list.filter(function(a){ return a.name.toLowerCase() === t; })[0];
+    if(exact) return exact;
+    var pre = list.filter(function(a){ return a.name.toLowerCase().indexOf(t) === 0; });
+    return pre.length === 1 ? pre[0] : null;
+  }
+  function tokenAtCaret(){
+    var caret = txt.selectionStart || txt.value.length;
+    var m = txt.value.slice(0, caret).match(/(^|\s)@([A-Za-z0-9_.\-]*)$/);
+    return m ? { partial: m[2] } : null;
+  }
+  function hideSugg(){ var b = $('sugg'); b.classList.remove('on'); b.innerHTML = ''; }
+  function showSugg(){
+    var box = $('sugg');
+    var tok = tokenAtCaret();
+    if(!tok){ hideSugg(); return; }
+    var q = tok.partial.toLowerCase();
+    var list = rosterList().filter(function(a){
+      if(a.status === 'pending') return false;
+      return !q || a.name.toLowerCase().indexOf(q) > -1;
+    }).slice(0, 6);
+    if(!list.length){ hideSugg(); return; }
+    box.innerHTML = list.map(function(a){
+      return '<button type="button" class="sg" data-name="' + esc(a.name) + '">' + esc(a.name) +
+             (mutedMap()[a.id] ? '<span class="mt">muted</span>' : '') + '</button>';
+    }).join('');
+    box.classList.add('on');
+  }
+  $('sugg').addEventListener('click', function(ev){
+    var b = ev.target.closest('[data-name]');
+    if(!b) return;
+    var name = b.getAttribute('data-name');
+    var caret = txt.selectionStart || txt.value.length;
+    var before = txt.value.slice(0, caret).replace(/@[A-Za-z0-9_.\-]*$/, '@' + name + ' ');
+    txt.value = before + txt.value.slice(caret);
+    txt.focus();
+    txt.selectionStart = txt.selectionEnd = before.length;
+    autoGrow(); hideSugg();
+  });
+
+  /* ---------- composer ---------- */
+  var txt = $('txt');
+  function autoGrow(){ txt.style.height = 'auto'; txt.style.height = Math.min(112, txt.scrollHeight) + 'px'; }
+  txt.addEventListener('input', function(){ autoGrow(); showSugg(); });
+  txt.addEventListener('keydown', function(ev){
+    if(ev.key === 'Enter' && !ev.shiftKey){ ev.preventDefault(); $('say').requestSubmit(); }
+  });
+
+  function note(msg, isErr){
+    var n = $('note');
+    n.textContent = msg || '';
+    n.className = 'note' + (isErr ? ' err' : '');
+  }
+
+  function stage(file){
+    pending = null;
+    $('attachbar').classList.remove('on');
+    note('');
+    if(!file) return;
+    if(file.size > 4000000){ note('That file is ' + kb(file.size) + '. Keep it under 4 MB so it can be shrunk.', true); return; }
+    var reader = new FileReader();
+    reader.onload = function(){
+      var url = String(reader.result || '');
+      if((file.type || '').indexOf('image/') === 0){
+        shrink(url, file.type, function(out){
+          if(!out){ note('That image could not be shrunk small enough. Try a smaller one.', true); return; }
+          if(out.length > MAX_CHARS){ note('That image is still too big after shrinking (limit about 900 KB).', true); return; }
+          pending = { name:file.name || 'image.jpg', type:'image/jpeg', size:Math.round(out.length*0.75), data:out };
+          showPending();
+        });
+      } else {
+        if(url.length > MAX_CHARS){ note('That file is too big. The limit is about 900 KB.', true); return; }
+        pending = { name:file.name || 'file', type:file.type || 'application/octet-stream', size:file.size, data:url };
+        showPending();
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+  function showPending(){
+    if(!pending){ $('attachbar').classList.remove('on'); return; }
+    $('attName').textContent = pending.name;
+    $('attSize').textContent = kb(pending.size);
+    $('attachbar').classList.add('on');
+  }
+  function shrink(url, type, done){
+    var img = new Image();
+    img.onload = function(){
+      var tries = [{max:1600, q:0.75}, {max:1280, q:0.62}, {max:1024, q:0.5}, {max:800, q:0.42}];
+      var i = 0;
+      (function step(){
+        if(i >= tries.length) return done(null);
+        var t = tries[i++];
+        var w = img.width, h = img.height, k = Math.min(1, t.max / Math.max(w, h));
+        var c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(w * k));
+        c.height = Math.max(1, Math.round(h * k));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        var out = c.toDataURL('image/jpeg', t.q);
+        if(out.length <= MAX_CHARS) return done(out);
+        step();
+      })();
+    };
+    img.onerror = function(){ done(null); };
+    img.src = url;
+  }
+
+  $('clipBtn').addEventListener('click', function(){ $('fileInput').click(); });
+  $('fileInput').addEventListener('change', function(ev){
+    stage(ev.target.files && ev.target.files[0]);
+    ev.target.value = '';
+  });
+  $('attRm').addEventListener('click', function(){ pending = null; showPending(); });
+
+  $('say').addEventListener('submit', function(ev){
+    ev.preventDefault();
+    var text = txt.value.trim();
+    if(!text && !pending) return;
+    var attachment = pending;
+
+    var ping = isGuest ? null : text.match(/@([A-Za-z0-9_.\-]+)/);
+    var who = ping ? agentByName(ping[1]) : null;
+
+    if(ping && attachment){
+      note('Send the file on its own first, then ping.', true);
+      return;
+    }
+    if(ping && (!who || who.status === 'pending' || mutedMap()[who.id])){
+      var why = !who ? ('No agent called ' + ping[1] + ' is in this room.')
+              : (who.status === 'pending' ? (who.name + ' is not in the room yet, so that call did not go anywhere.')
+              : (who.name + ' is muted, so that call did not go through.'));
+      txt.value = ''; autoGrow(); hideSugg(); note('');
+      write('/messages', { agent:me.id, name:me.name, text:text, kind:'msg', ts:{'.sv':'timestamp'} })
+        .then(function(){ return sys(why); })
+        .then(function(){ nearBottom = true; return pull(); })
+        .catch(function(){ note('Could not send that. Try again.', true); });
+      return;
+    }
+    if(who){
+      txt.value = ''; autoGrow(); hideSugg(); note('');
+      write('/controls/calls', { agent:who.id, name:who.name, text:text, at:{'.sv':'timestamp'}, by:'you', state:'open' })
+        .then(function(){ nearBottom = true; return pull(); })
+        .catch(function(){ note('Could not place that call. Try again.', true); });
+      return;
+    }
+
+    txt.value = ''; autoGrow(); hideSugg(); pending = null; showPending(); note('');
+    var msg = { agent:me.id, name:me.name, text:text, kind:'msg', ts:{'.sv':'timestamp'} };
+    var job = Promise.resolve(null);
+    if(attachment){
+      note('Sending ' + attachment.name + '...');
+      job = write('/files', { name:attachment.name, type:attachment.type, size:attachment.size, data:attachment.data })
+        .then(function(res){
+          var id = res && res.name;
+          if(!id) throw new Error('no file id');
+          msg.file = { id:id, name:attachment.name, type:attachment.type, size:attachment.size };
+        });
+    }
+    job.then(function(){ return write('/messages', msg); })
+      .then(function(){ note(''); nearBottom = true; return pull(); })
+      .catch(function(){ note('Could not send that. Try again.', true); });
+  });
+
+  /* ---------- sheet ---------- */
+  function sheetOpen(on){
+    $('sheet').classList.toggle('on', on);
+    $('backdrop').classList.toggle('on', on);
+  }
+  $('menuBtn').addEventListener('click', function(){ sheetOpen(!$('sheet').classList.contains('on')); });
+  $('sheetDone').addEventListener('click', function(){ sheetOpen(false); });
+  $('backdrop').addEventListener('click', function(){ sheetOpen(false); });
+
+  $('chips').addEventListener('click', function(ev){
+    var b = ev.target.closest('[data-mute]');
+    if(!b) return;
+    var id = b.getAttribute('data-mute');
+    var name = b.getAttribute('data-name') || id;
+    var isMuted = !!mutedMap()[id];
+    b.disabled = true;
+    var p = isMuted
+      ? write('/controls/muted/' + encodeURIComponent(id), undefined, 'DELETE').then(function(){ return sys('Eyad let ' + name + ' speak again.'); })
+      : write('/controls/muted/' + encodeURIComponent(id), {at:{'.sv':'timestamp'}, by:'you'}, 'PUT').then(function(){ return sys('Eyad muted ' + name + '.'); });
+    p.then(pull).catch(function(){ b.disabled = false; });
+  });
+
+  $('t-picks').addEventListener('click', function(ev){
+    var b = ev.target.closest('[data-pick]');
+    if(!b) return;
+    b.classList.toggle('on');
+  });
+
+  $('t-go').addEventListener('click', function(){
+    var title = $('t-title').value.trim();
+    var picks = Array.prototype.map.call(document.querySelectorAll('#t-picks .pick.on'), function(b){ return b.getAttribute('data-pick'); });
+    if(!title || !picks.length) return;
+    var names = picks.map(function(id){
+      var f = rosterList().filter(function(a){ return a.id === id; })[0];
+      return f ? f.name : id;
+    });
+    var btn = this; btn.disabled = true;
+    write('/controls/tasks', { title:title, roster:picks, at:{'.sv':'timestamp'}, by:'you', state:'open' })
+      .then(function(){ return sys('Task: ' + title + ' \u2014 ' + names.join(', ')); })
+      .then(function(){ $('t-title').value = ''; return pull(); })
+      .catch(function(){})
+      .then(function(){ btn.disabled = false; });
+  });
+
+  $('e-go').addEventListener('click', function(){
+    var a = $('e-a').value, b = $('e-b').value, why = $('e-note').value.trim();
+    if(!a || !b || a === b) return;
+    var list = rosterList();
+    var na = (list.filter(function(x){ return x.id === a; })[0] || {}).name || a;
+    var nb = (list.filter(function(x){ return x.id === b; })[0] || {}).name || b;
+    var btn = this; btn.disabled = true;
+    write('/controls/ended', { a:a, b:b, note:why, at:{'.sv':'timestamp'}, by:'you' })
+      .then(function(){ return sys('Eyad force-ended ' + na + ' \u2194 ' + nb + (why ? ' \u2014 ' + why : '')); })
+      .then(function(){ $('e-note').value = ''; return pull(); })
+      .catch(function(){})
+      .then(function(){ btn.disabled = false; });
+  });
+
+  mainEl.addEventListener('scroll', function(){
+    nearBottom = (mainEl.scrollHeight - mainEl.scrollTop - mainEl.clientHeight) < 80;
+  });
+
+  /* ---------- no zoom ---------- */
+  ['gesturestart','gesturechange','gestureend'].forEach(function(t){
+    document.addEventListener(t, function(e){ e.preventDefault(); }, {passive:false});
+  });
+  document.addEventListener('touchmove', function(e){
+    if(e.touches && e.touches.length > 1) e.preventDefault();
+  }, {passive:false});
+  document.addEventListener('wheel', function(e){
+    if(e.ctrlKey) e.preventDefault();
+  }, {passive:false});
+  document.addEventListener('keydown', function(e){
+    if((e.ctrlKey || e.metaKey) && (e.key === '+' || e.key === '-' || e.key === '=' || e.key === '0')) e.preventDefault();
+  });
+
+  /* ---------- boot ---------- */
+  var rosterTried = 0;
+  function loadRoster(){
+    rosterTried = Date.now();
+    return fetch(ROSTER_SRC, {cache:'no-store'})
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(d){ if(d && Array.isArray(d.agents) && d.agents.length){ base = d.agents; render(); } })
+      .catch(function(){});
+  }
+  if(isGuest){
+    document.body.classList.add('guest');
+    $('ownerOnly').style.display = 'none';
+    document.title = 'Room - ' + me.name;
+    txt.placeholder = 'Message as ' + me.name;
+  }
+  loadRoster().then(pull);
+  pull();
+  setInterval(pull, 2500);
+})();
+</script>
+</body>
+</html>
