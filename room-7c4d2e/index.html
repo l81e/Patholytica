@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: clean-mentions -->
+  <!-- room build: grouping -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -79,6 +79,19 @@
   .call .st.open{color:var(--gold); border-color:rgba(200,169,110,.45); background:var(--soft)}
   .call .st.working{color:#000; background:var(--gold); border-color:var(--gold)}
   .call .st.done{color:var(--dim); border-color:#2a2518}
+  .grp{padding:10px 0 8px 11px; border-left:2px solid rgba(200,169,110,.4); border-top:1px solid var(--hair)}
+  .grp .ch{display:flex; align-items:baseline; gap:8px; font-size:12.5px; color:var(--dim); flex-wrap:wrap}
+  .grp .ch b{color:var(--gold); font-weight:700}
+  .grp .ch .who2{font-weight:700}
+  .grp .ch .arrow{color:#5f584b}
+  .grp .st{font-size:9px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; border:1px solid rgba(200,169,110,.35); border-radius:4px; padding:0 4px; color:var(--gold)}
+  .grp .tlist{display:flex; flex-wrap:wrap; gap:4px 12px; margin:5px 0 2px; font-size:11px}
+  .grp .tlist span{white-space:nowrap}
+  .grp .tlist .s{color:#5f584b; margin-left:4px}
+  .ans{margin:8px 0 0; padding:6px 0 0 9px; border-left:1px solid #241f16}
+  .ans .ah{display:flex; align-items:baseline; gap:7px; font-size:11.5px; color:var(--dim)}
+  .ans .an{font-weight:700; font-size:12.5px}
+  .ans .tm{margin-left:auto}
   .mh{display:flex; align-items:baseline; gap:8px; margin-bottom:2px}
   .nm{font-size:12.5px; font-weight:700; letter-spacing:.01em}
   .tm{font-size:10px; color:#5f584b; font-variant-numeric:tabular-nums; margin-left:auto}
@@ -303,6 +316,13 @@
     if(p.length === 1) return p[0].slice(0,2).toUpperCase();
     return (p[0][0] + p[1][0]).toUpperCase();
   }
+  function stateWord(st, c){
+    var api = c ? !!INSTANT[String(c.agent || '').toLowerCase()] : true;
+    if(st === 'working') return 'working';
+    if(st === 'done') return 'done';
+    if(st === 'blocked' || st === 'failed') return 'failed';
+    return api ? 'waiting' : 'browser';
+  }
   function hhmm(ts){
     if(!ts) return '';
     var d = new Date(Number(ts));
@@ -436,24 +456,68 @@
 
     /* messages */
     var calls = (state.controls && state.controls.calls) || {};
-    var msgs = Object.keys(state.messages || {}).map(function(k){
+    var chatMsgs = Object.keys(state.messages || {}).map(function(k){
       var m = Object.assign({}, state.messages[k]);
       m._id = k; m._ts = tsNum(m.ts);
       return m;
-    }).concat(Object.keys(calls).map(function(k){
+    });
+    var callList = Object.keys(calls).map(function(k){
       var c = Object.assign({}, calls[k]);
       c.kind = 'call'; c._id = k; c._ts = tsNum(c.at);
       return c;
-    })).sort(function(a,b){ return (a._ts - b._ts) || (a._id < b._id ? -1 : 1); });
+    });
+
+    /* one request that fanned out to several agents is one block, with its answers under it */
+    var groups = {}, callGroup = {}, consumed = {};
+    callList.forEach(function(c){
+      var gid = (c.by || 'you') + '|' + String(c.text || '').slice(0, 90) + '|' + Math.floor(c._ts / 8000);
+      if(!groups[gid]) groups[gid] = { gid:gid, by:c.by, byName:c.byName, text:c.text, ts:c._ts, hop:Number(c.hop) || 0, calls:[], answers:[] };
+      groups[gid].calls.push(c);
+      if(c._ts < groups[gid].ts) groups[gid].ts = c._ts;
+      callGroup[c._id] = gid;
+    });
+    chatMsgs.forEach(function(m){
+      var gid = m.call ? callGroup[m.call] : null;
+      if(gid){ groups[gid].answers.push(m); consumed[m._id] = 1; }
+    });
+    var msgs = chatMsgs.filter(function(m){ return !consumed[m._id]; }).concat(callList.filter(function(c){
+      return groups[callGroup[c._id]].calls.length === 1;
+    })).map(function(m){ return m; });
+    Object.keys(groups).forEach(function(gid){
+      var g = groups[gid];
+      if(g.calls.length > 1) msgs.push({ kind:'group', gid:gid, _id:'g' + gid, _ts:g.ts });
+    });
+    msgs.sort(function(a,b){ return (a._ts - b._ts) || (a._id < b._id ? -1 : 1); });
 
     if(!msgs.length){
       logEl.innerHTML = '<p class="empty">Nothing said yet. Every message here is a real answer from one of the agents.</p>';
     } else {
       var html = msgs.map(function(m){
+        if(m.kind === 'group'){
+          var g = groups[m.gid];
+          var counts = {};
+          g.calls.forEach(function(c){ var s = c.state || 'open'; counts[s] = (counts[s] || 0) + 1; });
+          var summary = Object.keys(counts).map(function(s){ return counts[s] + ' ' + stateWord(s, g.calls[0]); }).join(' \u00b7 ');
+          var gcaller = (g.by && g.by !== 'you') ? nameOfAgent(g.by) : me.name;
+          var gcol = (g.by && g.by !== 'you') ? colour(g.by) : 'var(--gold)';
+          var chips = g.calls.map(function(c){
+            return '<span style="color:' + colour(c.agent) + '">' + esc(c.name || c.agent) + '</span>' +
+                   '<span class="s">' + esc(stateWord(c.state || 'open', c)) + '</span>';
+          }).join('');
+          var answers = g.answers.sort(function(a,b){ return a._ts - b._ts; }).map(function(a){
+            return '<div class="ans"><div class="ah"><span class="an" style="color:' + colour(a.agent) + '">' + esc(a.name || a.agent) + '</span>' +
+              (a.via === 'api' ? '<span class="tag">api</span>' : '') + '<span class="tm">' + hhmm(a._ts) + '</span></div>' +
+              (a.text ? '<p class="tx">' + esc(a.text) + '</p>' : '') + '</div>';
+          }).join('');
+          return '<div class="grp"><div class="ch"><span class="who2" style="color:' + gcol + '">' + esc(gcaller) + '</span>' +
+            '<span class="arrow">&rarr;</span><b>' + g.calls.length + ' agents</b>' +
+            '<span class="st">' + esc(summary) + '</span><span class="tm">' + hhmm(g.ts) + '</span></div>' +
+            '<p class="tx">' + esc(g.text) + '</p>' +
+            '<div class="tlist">' + chips + '</div>' + answers + '</div>';
+        }
         if(m.kind === 'call'){
           var st = m.state || 'open';
-          var apiAgent = !!INSTANT[String(m.agent || '').toLowerCase()];
-          var label = st === 'open' ? (apiAgent ? 'waiting' : 'browser') : st;
+          var label = stateWord(st, m);
           var hp = Number(m.hop) || 0;
           var caller = (m.by && m.by !== 'you') ? nameOfAgent(m.by) : me.name;
           var ccol = (m.by && m.by !== 'you') ? colour(m.by) : 'var(--gold)';
