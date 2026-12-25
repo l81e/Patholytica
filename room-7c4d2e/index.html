@@ -242,6 +242,8 @@
   'use strict';
   var DB = 'https://agent-room-85e78-default-rtdb.firebaseio.com';
   var ROSTER_SRC = '/console-4b7e1c/data.json';
+  var RELAY = 'https://agent-room-relay.eyadlate.workers.dev';   /* instant relay; empty means every ping is routed by hand */
+  var INSTANT = { poe: 1 };
   var MAX_CHARS = 1200000;
 
   var guestName = (new URLSearchParams(location.search).get('as') || '').replace(/[<>&"']/g, ' ').trim().slice(0, 40);
@@ -550,7 +552,7 @@
     if(!list.length){ hideSugg(); return; }
     box.innerHTML = list.map(function(a){
       return '<button type="button" class="sg" style="color:' + colour(a.id) + '" data-name="' + esc(a.name) + '">' +
-             esc(a.name) + (mutedMap()[a.id] ? '<span class="mt">muted</span>' : '') + '</button>';
+             esc(a.name) + (INSTANT[a.id] ? '<span class="mt">' + (a.id === 'poe' ? 'instant · Gemma 4 on Poe' : 'instant') + '</span>' : '') + (mutedMap()[a.id] ? '<span class="mt">muted</span>' : '') + '</button>';
     }).join('');
     box.classList.add('on');
     requestAnimationFrame(keepBottom);
@@ -667,7 +669,14 @@
     if(who){
       txt.value = ''; autoGrow(); hideSugg(); note('');
       write('/controls/calls', { agent:who.id, name:who.name, text:text, at:{'.sv':'timestamp'}, by:'you', state:'open' })
-        .then(function(){ nearBottom = true; return pull(); })
+        .then(function(res){
+          var k = res && res.name;
+          if(k && RELAY && INSTANT[who.id]){
+            /* the relay answers in seconds; it marks the call working then done */
+            try{ fetch(RELAY + '/ping', { method:'POST', headers:{'Content-Type':'text/plain'}, body: JSON.stringify({key:k}), keepalive:true }).catch(function(){}); }catch(e){}
+          }
+          nearBottom = true; return pull();
+        })
         .catch(function(){ note('Could not place that call. Try again.', true); });
       return;
     }
