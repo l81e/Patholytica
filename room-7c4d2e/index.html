@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: review-fixes -->
+  <!-- room build: guest-admin -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -394,6 +394,15 @@
     return out;
   }
   function mutedMap(){ return (state.controls && state.controls.muted) || {}; }
+  function normName(s){ return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+  function isAdminName(nm){
+    var admins = (state.controls && state.controls.admins) || {};
+    var key = normName(nm);
+    if(!key) return false;
+    return Object.keys(admins).some(function(k){ return !!admins[k] && normName(k) === key; });
+  }
+  function adminNow(){ return isGuest && isAdminName(me.name); }
+  function limitedGuest(){ return isGuest && !adminNow(); }
 
   /* ---------- files ---------- */
   function loadFile(id){
@@ -675,6 +684,17 @@
     }
 
     var ended = (state.controls && state.controls.ended) || {};
+    if(isGuest){
+      var admin = adminNow();
+      $('ownerOnly').style.display = admin ? '' : 'none';
+      var gl = $('guestline');
+      if(gl){
+        gl.className = 'guestline on';
+        gl.textContent = admin
+          ? ('Admin guest link: you can read the room, post as ' + me.name + ', call agents and use the owner controls (mute, tasks, force-end). You still cannot post as an agent or as the room line. The link is not proof of who you are.')
+          : ('Guest link: you can read the room, post as ' + me.name + ' and call agents. You cannot mute, start or end tasks. The link is not proof of who you are.');
+      }
+    }
     var inFlight = callList.filter(function(c){ return (c.state || 'open') === 'open' || c.state === 'working'; }).length;
     var tracked = Object.keys(tasks).filter(function(k){ return (tasks[k].state || 'open') === 'open'; }).length;
     $('counts').textContent = ' \u00b7 ' + inFlight + ' in flight \u00b7 ' + tracked + ' tracked task' + (tracked === 1 ? '' : 's') +
@@ -765,7 +785,7 @@
     return max;
   }
   function chainMentions(){
-    if(isGuest || chainBusy) return;
+    if(limitedGuest() || chainBusy) return;
     var msgs = state.messages || {};
     var keys = Object.keys(msgs);
     if(!chainBase){
@@ -977,7 +997,7 @@
     if(!text && !pending) return;
     var attachment = pending;
 
-    var ping = isGuest ? null : text.match(/@([A-Za-z0-9_.\-]+)/);
+    var ping = limitedGuest() ? null : text.match(/@([A-Za-z0-9_.\-]+)/);
     var pingName = ping ? cleanMention(ping[1]) : '';
     var allPing = !!(ping && String(pingName).toLowerCase() === 'all');
     var who = (ping && !allPing) ? agentByName(pingName) : null;
