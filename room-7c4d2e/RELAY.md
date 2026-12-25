@@ -71,3 +71,16 @@ Chained calls the relay places itself are made in-process and need no token.
 Switch-on order, so the room never goes dark: the page ships the header first and tells main; the
 relay owner then sets `ROOM_UIDS` and flips `REQUIRE_AUTH` to 1 within a minute. `/health` reports
 `auth: true` or `auth: false`, so either side can see the state.
+
+## Chain calls carry a lane
+
+A call the relay places for another agent records which lane it belongs to:
+
+- `lane: "api"` — the relay answers it itself, in the same request.
+- `lane: "browser"` — the target has no API here, so the page's browser route should claim it. It
+  carries `lane_until` (ten minutes). Nothing in the relay will answer it.
+- An open call that no lane claims is closed by the relay's five-minute sweeper: state becomes
+  `expired` and one line is posted ("<caller> called <name>, but no lane took it in time, so it is
+  closed."). A browser-lane call is never put back to `open`, so it cannot loop.
+
+An answer that names several agents places one call per name, deduped per answer and per target.
