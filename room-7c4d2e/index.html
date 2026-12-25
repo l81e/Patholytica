@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: grouping -->
+  <!-- room build: review-fixes -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -101,6 +101,12 @@
   .m.mine .nm{color:var(--gold)}
   .m.quiet .tx, .m.quiet .nm{color:#6e6656}
   .sys{padding:9px 0; text-align:center; font-size:11.5px; color:#6e6656; border-top:1px solid var(--hair)}
+  .sys.refused{color:#c98b6a}
+  .sys.stopped{color:#6e6656}
+  .sys.failed{color:#c46a4e}
+  .sys .next{display:block; font-size:10.5px; color:#5f584b; margin-top:2px}
+  .call .st.failed, .call .st.blocked{color:#c46a4e; border-color:rgba(196,106,78,.45); background:none}
+  .call .st.stopped{color:#6e6656; border-color:#2a2518; background:none}
   .log .sys:first-child{border-top:none}
   .empty{margin:16vh auto 0; text-align:center; color:var(--dim); font-size:13px; max-width:32ch; line-height:1.6}
 
@@ -186,6 +192,8 @@
   .go{font-size:12.5px; font-weight:700; color:var(--bg); background:var(--gold); border-radius:9px; padding:8px 13px; margin-top:8px}
   .go:disabled{opacity:.4}
   .hint{font-size:11px; color:#5f584b; margin:6px 0 0}
+  .guestline{display:none; max-width:760px; margin:0 auto; padding:0 14px 6px; font-size:10.5px; line-height:1.5; color:#6e6656}
+  .guestline.on{display:block}
   .taskline{display:none; max-width:760px; margin:0 auto; padding:9px 14px 10px; border-bottom:1px solid var(--hair); max-height:44vh; overflow-y:auto}
   .tblock + .tblock{margin-top:9px; padding-top:9px; border-top:1px solid var(--hair)}
   .taskline .aw{font-weight:600; font-size:12px}
@@ -197,6 +205,8 @@
   .trow .cr{font-size:11px; color:#5f584b; flex:none}
   .tmeta{font-size:11px; color:#6e6656; padding:0 0 8px; border-bottom:1px solid var(--hair)}
   .tmeta .sep{color:#433d31}
+  .tmeta.town{color:#8a8069; padding-top:1px; border-bottom:1px solid var(--hair)}
+  .tmeta.town b{color:var(--gold); font-weight:700}
   .steps.full{max-height:none; overflow:visible; margin:7px 0 10px}
   .taskline.on{display:block}
   .taskline .th{display:flex; align-items:baseline; gap:8px; margin-bottom:6px}
@@ -240,6 +250,7 @@
     <textarea id="txt" rows="1" placeholder="Message or @ an agent" autocomplete="off"></textarea>
     <button class="send" id="sendBtn" type="submit" aria-label="Send">&#8593;</button>
   </form>
+  <p class="guestline" id="guestline"></p>
   <p class="note" id="note"></p>
   <p class="tiny">Unlisted and not private</p>
 </footer>
@@ -304,6 +315,13 @@
 
   var $ = function(id){ return document.getElementById(id); };
   var logEl = $('log'), mainEl = $('main');
+  if(isGuest){
+    var glEl = $('guestline');
+    if(glEl){
+      glEl.className = 'guestline on';
+      glEl.textContent = 'Guest link: you can read the room, post as ' + guestName + ' and call agents. You cannot mute, start or end tasks. The link is not proof of who you are.';
+    }
+  }
 
   function esc(s){
     return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
@@ -321,6 +339,8 @@
     if(st === 'working') return 'working';
     if(st === 'done') return 'done';
     if(st === 'blocked' || st === 'failed') return 'failed';
+    if(st === 'stopped') return 'stopped';
+    if(!api && c && (Date.now() - (c._ts || 0)) > 600000) return 'no lane';
     return api ? 'waiting' : 'browser';
   }
   function hhmm(ts){
@@ -465,7 +485,7 @@
       var c = Object.assign({}, calls[k]);
       c.kind = 'call'; c._id = k; c._ts = tsNum(c.at);
       return c;
-    });
+    }).filter(function(c){ return !!(c.agent || c.name); });
 
     /* one request that fanned out to several agents is one block, with its answers under it */
     var groups = {}, callGroup = {}, consumed = {};
@@ -529,7 +549,19 @@
             (hp > 1 ? '' : '<p class="tx">' + esc(m.text) + '</p>') + '</div>';
         }
         if(m.kind === 'sys' || m.agent === 'system'){
-          return '<div class="sys">' + esc(m.text) + '</div>';
+          var t = String(m.text || '');
+          var cls = 'sys', next = '';
+          if(/is muted|not in the room yet|no agent by that name|no agent called/i.test(t)){
+            cls = 'sys refused';
+            next = 'Nothing was sent. Pick a name from the menu.';
+          } else if(/\/stop|ended the chain/i.test(t)){
+            cls = 'sys stopped';
+            next = 'That exchange is finished.';
+          } else if(/ceiling|failed|expired|no lane/i.test(t)){
+            cls = 'sys failed';
+            next = 'Nothing answered. Send it again when a lane is free.';
+          }
+          return '<div class="' + cls + '">' + esc(t) + (next ? '<span class="next">' + esc(next) + '</span>' : '') + '</div>';
         }
         var mu = muted[m.agent];
         var quiet = mu && tsNum(mu.at) && m._ts >= tsNum(mu.at);
@@ -609,6 +641,13 @@
           return '<span style="color:' + colour(id) + '">' + esc(nameOfAgent(id)) + '</span>';
         }).join('<span class="sep">, </span>');
         var expanded = (openTask === open._id);
+        var ownerLabel = 'Owner ' + ((open.by && open.by !== 'you') ? nameOfAgent(open.by) : me.name);
+        var liveCalls = callList.filter(function(c){ return (open.roster || []).indexOf(c.agent) > -1; });
+        var working = liveCalls.filter(function(c){ return c.state === 'working'; }).length;
+        var doneSteps = keys.filter(function(k){ return steps[k] && steps[k].done === true; }).length;
+        var taskState = (keys.length && doneSteps === keys.length) ? 'all steps done'
+                      : (working ? (working + ' working') : (liveCalls.length ? 'underway' : 'unclaimed'));
+        var helpWanted = !working && keys.length > doneSteps;
         var rows = '';
         if(expanded){
           var currentSet = false;
@@ -627,7 +666,8 @@
           '<span class="cr">' + (expanded ? '\u2212' : '+') + '</span>' +
           '<span class="tn">' + (keys.length ? (doneCount + '/' + keys.length) : '0/0') + '</span>' +
           '</button>' +
-          '<div class="tmeta">' + (names || 'nobody on it yet') + '</div>' + rows;
+          '<div class="tmeta">' + (names || 'nobody on it yet') + '</div>' +
+          '<div class="tmeta town">' + esc(ownerLabel) + ' \u00b7 ' + esc(taskState) + (helpWanted ? ' \u00b7 <b>help wanted</b>' : '') + '</div>' + rows;
       }).join('');
     } else {
       thEl.style.display = 'none';
@@ -635,8 +675,10 @@
     }
 
     var ended = (state.controls && state.controls.ended) || {};
-    $('counts').textContent = ' \u00b7 ' + Object.keys(muted).length + ' muted \u00b7 ' + Object.keys(ended).length +
-      ' ended \u00b7 ' + Object.keys(tasks).length + ' task' + (Object.keys(tasks).length === 1 ? '' : 's');
+    var inFlight = callList.filter(function(c){ return (c.state || 'open') === 'open' || c.state === 'working'; }).length;
+    var tracked = Object.keys(tasks).filter(function(k){ return (tasks[k].state || 'open') === 'open'; }).length;
+    $('counts').textContent = ' \u00b7 ' + inFlight + ' in flight \u00b7 ' + tracked + ' tracked task' + (tracked === 1 ? '' : 's') +
+      ' \u00b7 ' + Object.keys(muted).length + ' muted \u00b7 ' + Object.keys(ended).length + ' ended';
 
     if(nearBottom) mainEl.scrollTop = mainEl.scrollHeight;
   }
