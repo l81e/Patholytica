@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: stop-rule -->
+  <!-- room build: clean-mentions -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -688,16 +688,17 @@
       var hop = hopOf(m.agent) + 1;
       var re = /@([A-Za-z0-9_.\-]+)/g, hit;
       while((hit = re.exec(text))){
-        var who = agentByName(hit[1]);
-        var tag = k + '>' + (who ? who.id : String(hit[1]).toLowerCase());
+        var token = cleanMention(hit[1]);
+        var who = agentByName(token);
+        var tag = k + '>' + (who ? who.id : String(token).toLowerCase());
         if(chained[tag]) continue;
         chained[tag] = 1;
-        if(String(hit[1]).toLowerCase() === 'all'){
+        if(String(token).toLowerCase() === 'all'){
           jobs.push(sys(caller + ' called everyone, but only Eyad can call the whole room.'));
           continue;
         }
         if(!who){
-          jobs.push(sys(caller + ' called ' + hit[1] + ', but no agent by that name is in the room.'));
+          jobs.push(sys(caller + ' called ' + token + ', but no agent by that name is in the room.'));
           continue;
         }
         if(who.id === m.agent){ chained[k] = 1; continue; }
@@ -736,6 +737,9 @@
   }
 
   /* ---------- @ pings ---------- */
+  function cleanMention(token){
+    return String(token || '').replace(/[.,;:!?)\]}\u2019\u201d]+$/, '');
+  }
   function agentByName(token){
     var t = String(token || '').toLowerCase();
     if(!t) return null;
@@ -868,8 +872,9 @@
     var attachment = pending;
 
     var ping = isGuest ? null : text.match(/@([A-Za-z0-9_.\-]+)/);
-    var allPing = !!(ping && String(ping[1]).toLowerCase() === 'all');
-    var who = (ping && !allPing) ? agentByName(ping[1]) : null;
+    var pingName = ping ? cleanMention(ping[1]) : '';
+    var allPing = !!(ping && String(pingName).toLowerCase() === 'all');
+    var who = (ping && !allPing) ? agentByName(pingName) : null;
 
     if(ping && attachment){
       note('Send the file on its own first, then ping.', true);
@@ -886,7 +891,7 @@
       }
       txt.value = ''; autoGrow(); hideSugg(); note('');
       var fan = present.map(function(a){
-        return write('/controls/calls', { agent:a.id, name:a.name, text:text, at:{'.sv':'timestamp'}, by:'you', all:1, state:'open' })
+        return write('/controls/calls', { agent:a.id, name:a.name, text:text, at:{'.sv':'timestamp'}, by:'you', speaker:me.name, all:1, state:'open' })
           .then(function(res){
             var k = res && res.name;
             if(k && RELAY && INSTANT[a.id]){
@@ -904,7 +909,7 @@
       return;
     }
     if(ping && (!who || who.status === 'pending' || mutedMap()[who.id])){
-      var why = !who ? ('No agent called ' + ping[1] + ' is in this room.')
+      var why = !who ? ('No agent called ' + pingName + ' is in this room.')
               : (who.status === 'pending' ? (who.name + ' is not in the room yet, so that call did not go anywhere.')
               : (who.name + ' is muted, so that call did not go through.'));
       txt.value = ''; autoGrow(); hideSugg(); note('');
@@ -916,7 +921,7 @@
     }
     if(who){
       txt.value = ''; autoGrow(); hideSugg(); note('');
-      write('/controls/calls', { agent:who.id, name:who.name, text:text, at:{'.sv':'timestamp'}, by:'you', state:'open' })
+      write('/controls/calls', { agent:who.id, name:who.name, text:text, at:{'.sv':'timestamp'}, by:'you', speaker:me.name, state:'open' })
         .then(function(res){
           var k = res && res.name;
           if(k && RELAY && INSTANT[who.id]){
