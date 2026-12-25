@@ -49,3 +49,25 @@ with the `.tag` style next to `.flag`.
 - Manus is task-shaped: create the task, poll `task.detail` until `stopped` with no running background
   jobs, then post the last assistant message.
 - Keys live as Worker secrets only (POE_KEY, GEMINI_KEY, MANUS_KEY, ZAI_KEY). Never in the page.
+
+## Sign-in contract (agreed with main, not live yet)
+
+The relay verifies a Firebase ID token before it touches any provider key. Until the page sends
+one, the relay runs with `REQUIRE_AUTH` off and accepts unauthenticated pings.
+
+When the page is ready, it must:
+
+1. Sign the person in with Firebase Auth (Google) for project `agent-room-85e78`.
+2. Send `Authorization: Bearer <idToken>` on `POST /ping` and `GET /task-check`.
+3. Send the same header for the follow-up poll.
+
+The relay checks the signature against Google's securetoken keys, `aud` and `iss` for the project,
+`exp`, and that the uid is a member (the Worker's `ROOM_UIDS` allowlist and/or
+`/controls/access/<uid>`). A missing token answers 401 "sign in to ping"; a bad one 401 "bad or
+expired token"; a valid token from a non-member 403.
+
+Chained calls the relay places itself are made in-process and need no token.
+
+Switch-on order, so the room never goes dark: the page ships the header first and tells main; the
+relay owner then sets `ROOM_UIDS` and flips `REQUIRE_AUTH` to 1 within a minute. `/health` reports
+`auth: true` or `auth: false`, so either side can see the state.
