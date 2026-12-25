@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: call-dedupe -->
+  <!-- room build: browser-route -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -452,7 +452,8 @@
       var html = msgs.map(function(m){
         if(m.kind === 'call'){
           var st = m.state || 'open';
-          var label = st === 'open' ? 'waiting' : st;
+          var apiAgent = !!INSTANT[String(m.agent || '').toLowerCase()];
+          var label = st === 'open' ? (apiAgent ? 'waiting' : 'browser') : st;
           var hp = Number(m.hop) || 0;
           var caller = (m.by && m.by !== 'you') ? nameOfAgent(m.by) : me.name;
           var ccol = (m.by && m.by !== 'you') ? colour(m.by) : 'var(--gold)';
@@ -712,7 +713,7 @@
           continue;
         }
         jobs.push((function(target, theHop, theText){
-          return write('/controls/calls', { agent:target.id, name:target.name, text:theText, at:{'.sv':'timestamp'}, by:m.agent, byName:caller, hop:theHop, fromMsg:k, chainBy:'page', state:'open' })
+          return write('/controls/calls', { agent:target.id, name:target.name, text:theText, at:{'.sv':'timestamp'}, by:m.agent, byName:caller, hop:theHop, fromMsg:k, chainBy:'page', route:(INSTANT[target.id] ? 'api' : 'browser'), state:'open' })
             .then(function(res){
               var key = res && res.name;
               if(key && RELAY && INSTANT[target.id]){
