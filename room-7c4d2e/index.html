@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: states7 -->
+  <!-- room build: stream1 -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -302,6 +302,7 @@
   var INSTANT = { poe: 1, gemini: 1, manus: 1, zai: 1, groq: 1, workersai: 1 };                 /* agents the relay answers itself, in seconds */
   var TASKY = { manus: 1 };                                      /* task-shaped agents: the relay may need a follow-up poll */
   var MAX_CHARS = 1200000;
+  var STREAM = /(?:^|[?&])stream=1(?:&|$)/.test(location.search);   /* opt-in live streams; the plain URL keeps polling */
 
   var guestName = (new URLSearchParams(location.search).get('as') || '').replace(/[<>&"']/g, ' ').trim().slice(0, 40);
   var guestSlug = guestName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24);
@@ -882,6 +883,7 @@
     });
   }
   function pull(){
+    if(streaming) return Promise.resolve();   /* the streams are delivering; a full read here would be the cost they removed */
     return Promise.all([getJson('/messages'), getJson('/controls'), getJson('/roster')])
       .then(function(res){
         state.messages = res[0] || {};
@@ -894,6 +896,154 @@
         chainMentions();
       })
       .catch(function(){ setConn('off', 'offline'); });
+  }
+
+  /* ---------- live streams (opt-in: ?stream=1) ----------
+     A read with Accept: text/event-stream answers with the whole tree once and then only what changes,
+     over one connection that stays open, with a keep-alive every half minute. It replaces three full
+     pulls every 2.5s. If a stream drops, ends or goes quiet, the page goes back to polling by itself and
+     keeps retrying, so the room never stops updating just because a stream died. */
+  var streaming = false;     /* all three trees are being kept current by their streams */
+  var streamSeq = 0;         /* bumped on every fallback: a stream from before it cannot come back to life */
+  var pollTimer = null;
+  var retryTimer = null;
+  var streamBeat = {};       /* name -> when its last event (keep-alive included) arrived */
+  var streamSeen = {};       /* name -> its first event has arrived */
+  var streamCtls = [];       /* the open connections, so a dead set can be closed instead of left running */
+  var streamNames = ['messages', 'controls', 'roster'];
+  var renderSoon = (function(){
+    var t = null;
+    return function(){
+      if(t) return;
+      t = setTimeout(function(){
+        t = null;
+        var j = JSON.stringify([state.messages, state.controls, state.roster]);
+        if(j !== lastJson){ lastJson = j; render(); }
+        taskCheck();
+        chainMentions();
+      }, 250);
+    };
+  })();
+
+  function stopPolling(){ if(pollTimer){ clearInterval(pollTimer); pollTimer = null; } }
+  function startPolling(){
+    if(pollTimer) return;
+    pollTimer = setInterval(function(){ pull(); }, 2500);
+  }
+  function maybeLive(){
+    var all = streamNames.every(function(n){ return streamSeen[n]; });
+    if(!all || streaming) return;
+    streaming = true;
+    stopPolling();
+    setConn('live', 'live');
+  }
+  function streamLost(){
+    streamSeq++;
+    streaming = false;
+    streamBeat = {};
+    streamSeen = {};
+    streamCtls.forEach(function(c){ try{ c.abort(); }catch(e){} });
+    streamCtls = [];
+    setConn('off', 'polling');
+    startPolling();
+    pull();
+    if(retryTimer) return;
+    retryTimer = setTimeout(function(){ retryTimer = null; if(!streaming) startStreams(); }, 20000);
+  }
+
+  /* apply one event onto the tree the page keeps in memory */
+  function applyTree(name, ev, path, data){
+    var parts = String(path == null ? '/' : path).split('/').filter(function(p){ return p !== ''; });
+    if(!parts.length){
+      if(ev === 'put'){ state[name] = (data && typeof data === 'object') ? data : {}; return true; }
+      if(ev === 'patch'){
+        if(!state[name] || typeof state[name] !== 'object') state[name] = {};
+        var rootPatch = data || {};
+        Object.keys(rootPatch).forEach(function(k){
+          if(rootPatch[k] === null) delete state[name][k]; else state[name][k] = rootPatch[k];
+        });
+        return true;
+      }
+      return false;
+    }
+    var node = state[name];
+    if(!node || typeof node !== 'object'){ node = state[name] = {}; }
+    if(ev === 'put'){
+      for(var i = 0; i < parts.length - 1; i++){
+        if(!node[parts[i]] || typeof node[parts[i]] !== 'object') node[parts[i]] = {};
+        node = node[parts[i]];
+      }
+      var leaf = parts[parts.length - 1];
+      if(data === null) delete node[leaf]; else node[leaf] = data;
+      return true;
+    }
+    if(ev === 'patch'){
+      for(var j = 0; j < parts.length; j++){
+        if(!node[parts[j]] || typeof node[parts[j]] !== 'object') node[parts[j]] = {};
+        node = node[parts[j]];
+      }
+      var patch = data || {};
+      Object.keys(patch).forEach(function(k){
+        if(patch[k] === null) delete node[k]; else node[k] = patch[k];
+      });
+      return true;
+    }
+    return false;
+  }
+
+  function openStream(name, seq){
+    var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var opts = {headers:{'Accept':'text/event-stream'}, cache:'no-store'};
+    if(ctl){ opts.signal = ctl.signal; streamCtls.push(ctl); }
+    fetch(DB + '/' + name + '.json', opts).then(function(r){
+      if(!r.ok || !r.body || !r.body.getReader) throw new Error('no stream');
+      var reader = r.body.getReader();
+      var dec = (typeof TextDecoder !== 'undefined') ? new TextDecoder() : null;
+      var buf = '';
+      function pump(){
+        return reader.read().then(function(chunk){
+          if(seq !== streamSeq) return;
+          if(chunk.done) throw new Error('ended');
+          buf += dec ? dec.decode(chunk.value, {stream:true}) : '';
+          var cut;
+          while((cut = buf.indexOf('\n\n')) > -1){
+            var block = buf.slice(0, cut);
+            buf = buf.slice(cut + 2);
+            var ev = '', dat = '';
+            block.split('\n').forEach(function(line){
+              if(line.indexOf('event:') === 0) ev = line.slice(6).trim();
+              else if(line.indexOf('data:') === 0) dat += line.slice(5).trim();
+            });
+            if(!dat || ev === 'keep-alive' || ev === 'cancel' || ev === 'auth_revoked'){ streamBeat[name] = Date.now(); continue; }
+            var msg;
+            try{ msg = JSON.parse(dat); }catch(e){ continue; }
+            if(!msg || !applyTree(name, ev, msg.path, msg.data)) continue;
+            streamBeat[name] = Date.now();
+            streamSeen[name] = 1;
+            maybeLive();
+            renderSoon();
+          }
+          return pump();
+        });
+      }
+      return pump();
+    }).catch(function(){ if(seq === streamSeq) streamLost(); });
+  }
+
+  function startStreams(){
+    streamSeq++;
+    var seq = streamSeq;
+    streamNames.forEach(function(name){ openStream(name, seq); });
+  }
+
+  /* a stream that stops sending, keep-alives included, is treated as dead */
+  function watchStreams(){
+    setInterval(function(){
+      if(!streaming) return;
+      var now = Date.now();
+      var quiet = streamNames.some(function(n){ return !streamBeat[n] || (now - streamBeat[n]) > 75000; });
+      if(quiet) streamLost();
+    }, 15000);
   }
 
   /* ---------- agent-to-agent mentions ---------- */
@@ -1326,9 +1476,11 @@
     document.title = 'Room - ' + me.name;
     txt.placeholder = 'Message as ' + me.name;
   }
-  loadRoster().then(pull);
-  pull();
-  setInterval(pull, 2500);
+  loadRoster().then(function(){
+    if(STREAM){ startStreams(); startPolling(); pull(); watchStreams(); }   /* polling holds the room until all three streams are live */
+    else pull();
+  });
+  if(!STREAM){ pull(); setInterval(pull, 2500); }
 })();
 </script>
 </body>
