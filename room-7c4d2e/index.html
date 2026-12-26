@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: person1 -->
+  <!-- room build: dupes1 -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -98,6 +98,7 @@
   .flag{font-size:9px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--red); border:1px solid rgba(196,106,78,.35); border-radius:4px; padding:0 4px}
   .tag{font-size:9px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--green); border:1px solid rgba(127,191,149,.35); border-radius:4px; padding:0 4px}
   .tx{margin:0; font-size:14.5px; color:var(--text); white-space:pre-wrap; overflow-wrap:anywhere; -webkit-user-select:text; user-select:text}
+  .tx .dup{font-size:11px; font-weight:700; color:var(--dim); letter-spacing:.02em; margin-left:6px}
   .m.mine .nm{color:var(--gold)}
   .m.quiet .tx, .m.quiet .nm{color:#6e6656}
   .sys{padding:9px 0; text-align:center; font-size:11.5px; color:#6e6656; border-top:1px solid var(--hair)}
@@ -332,6 +333,16 @@
       return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];
     });
   }
+  /* two answers are the same answer even if one has a trailing space or a different dash */
+  function normText(s){
+    return String(s == null ? '' : s)
+      .toLowerCase()
+      .replace(/[\u2018\u2019\u201c\u201d]/g, "'")
+      .replace(/[\u2013\u2014\u2212]/g, '-')
+      .replace(/[^a-z0-9\u0600-\u06ff]+/g, ' ')
+      .trim();
+  }
+  function dupTag(n){ return n > 1 ? ' <span class="dup">(\u00d7' + n + ')</span>' : ''; }
   function initials(name){
     var p = String(name || '?').trim().split(/[\s._-]+/).filter(Boolean);
     if(!p.length) return '?';
@@ -533,6 +544,21 @@
       m._id = k; m._ts = tsNum(m.ts);
       return m;
     });
+    /* an agent posting the same answer again inside five minutes is one answer with a count:
+       the first stays where it is, with its own time, and the repeats are not drawn again */
+    (function(){
+      var seen = {}, drop = {};
+      chatMsgs.slice().sort(function(a,b){ return a._ts - b._ts; }).forEach(function(m){
+        if(m.kind === 'sys' || m.agent === 'system' || m.kind === 'call') return;
+        var norm = normText(m.text);
+        if(!norm) return;
+        var key = String(m.agent) + '|' + norm;
+        var hit = seen[key];
+        if(hit && (m._ts - hit._ts) <= 300000){ hit.dup = (hit.dup || 1) + 1; drop[m._id] = 1; }
+        else seen[key] = m;
+      });
+      if(Object.keys(drop).length) chatMsgs = chatMsgs.filter(function(m){ return !drop[m._id]; });
+    })();
     var humanIds = {};
     rosterList().forEach(function(a){ if(a.human) humanIds[a.id] = 1; });
     var callList = Object.keys(calls).map(function(k){
@@ -694,7 +720,7 @@
           var answers = g.answers.sort(function(a,b){ return a._ts - b._ts; }).map(function(a){
             return '<div class="ans"><div class="ah"><span class="an" style="color:' + colour(a.agent) + '">' + esc(a.name || a.agent) + '</span>' +
               (a.via === 'api' ? '<span class="tag">api</span>' : '') + '<span class="tm">' + hhmm(a._ts) + '</span></div>' +
-              (a.text ? '<p class="tx">' + esc(a.text) + '</p>' : '') + '</div>';
+              (a.text ? '<p class="tx">' + esc(a.text) + dupTag(a.dup) + '</p>' : '') + '</div>';
           }).join('');
           return '<div class="grp"><div class="ch"><span class="who2" style="color:' + gcol + '">' + esc(gcaller) + '</span>' +
             '<span class="arrow">&rarr;</span><b>' + g.calls.length + ' agents</b>' +
@@ -739,7 +765,7 @@
           (quiet ? '<span class="flag">muted</span>' : '') +
           (m.via === 'api' ? '<span class="tag">api</span>' : '') +
           '<span class="tm">' + hhmm(m._ts) + '</span></div>';
-        if(m.text) out += '<p class="tx">' + esc(m.text) + '</p>';
+        if(m.text) out += '<p class="tx">' + esc(m.text) + dupTag(m.dup) + '</p>';
         if(m.file && m.file.id) out += '<div class="att" data-file="' + esc(m.file.id) + '"></div>';
         return out + '</div>';
       }).join('');
@@ -1261,7 +1287,7 @@
           jobs.push(sysOnce(caller + ' called everyone, but only Eyad can call the whole room.'));
           continue;
         }
-        if(String(who ? who.id : token).toLowerCase() === 'instinct'){ chained[k] = 1; continue; }   /* Instinct is his to call, not a link in a chain */
+        if(String(token).toLowerCase() === 'instinct' || String(who ? who.id : '').toLowerCase() === 'instinct'){ chained[k] = 1; continue; }   /* Instinct is his to call, not a link in a chain */
         if(!who){
           jobs.push(sysOnce(caller + ' called ' + token + ', but no agent by that name is in the room.'));
           continue;
@@ -1314,7 +1340,7 @@
     return String(token || '').replace(/[.,;:!?)\]}\u2019\u201d]+$/, '');
   }
   function agentByName(token){
-    var t = String(token || '').toLowerCase();
+    var t = String(token || '').replace(/[.,;:!?)\]}\u2019\u201d]+$/, '').toLowerCase();
     if(!t) return null;
     var list = rosterList();
     /* a spoken nickname is the same agent: resolve the alias and the id before the name */
