@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: stream2 -->
+  <!-- room build: stream3 -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -995,7 +995,9 @@
     var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
     var opts = {headers:{'Accept':'text/event-stream'}, cache:'no-store'};
     if(ctl){ opts.signal = ctl.signal; streamCtls.push(ctl); }
+    var openTimer = setTimeout(function(){ if(ctl) { try{ ctl.abort(); }catch(e){} } }, 12000);   /* no headers in twelve seconds is a dead attempt */
     fetch(DB + '/' + name + '.json', opts).then(function(r){
+      clearTimeout(openTimer);
       if(!r.ok || !r.body || !r.body.getReader) throw new Error('no stream');
       var reader = r.body.getReader();
       var dec = (typeof TextDecoder !== 'undefined') ? new TextDecoder() : null;
@@ -1477,8 +1479,15 @@
     txt.placeholder = 'Message as ' + me.name;
   }
   loadRoster().then(function(){
-    if(STREAM){ startStreams(); startPolling(); pull(); watchStreams(); }   /* polling holds the room until all three streams are live */
-    else pull();
+    if(STREAM){
+      startStreams();
+      watchStreams();
+      /* nothing else is fetched while the streams open: a boot that also pulls puts six requests on the
+         same pool and can starve the streams. If they have not delivered in six seconds, poll instead. */
+      setTimeout(function(){ if(!streaming){ startPolling(); pull(); } }, 6000);
+    } else {
+      pull();
+    }
   });
   if(!STREAM){ pull(); setInterval(pull, 2500); }
 })();
