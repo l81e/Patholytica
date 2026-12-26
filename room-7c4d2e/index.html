@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: delta3 -->
+  <!-- room build: chain1 -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -853,6 +853,25 @@
   function sys(text){
     return write('/messages', { agent:'system', name:'Room', text:text, kind:'sys', ts:{'.sv':'timestamp'} });
   }
+  /* The same refusal about the same step, said twice, is one notice with a count: a chain that
+     names an absent agent must not leave a line per attempt in the feed. */
+  function sysOnce(text){
+    var now = Date.now(), found = null, msgs = state.messages || {};
+    Object.keys(msgs).forEach(function(k){
+      var m = msgs[k];
+      if(!m || m.agent !== 'system') return;
+      var t = String(m.text || '');
+      if(t !== text && t.indexOf(text + ' (') !== 0) return;
+      if(now - (tsNum(m.ts) || 0) > 600000) return;
+      if(!found || (tsNum(m.ts) || 0) > (tsNum(found.m.ts) || 0)) found = { k:k, m:m };
+    });
+    if(!found) return sys(text);
+    var n = 2, hit = String(found.m.text).match(/\((?:\u00d7|x)(\d+)\)$/);
+    if(hit) n = Number(hit[1]) + 1;
+    var line = text + ' (\u00d7' + n + ')';
+    found.m.text = line;
+    return write('/messages/' + found.k + '/text', line, 'PUT').then(function(){ render(); });
+  }
 
   /* ---------- pull ---------- */
   function setConn(cls, text){
@@ -1148,6 +1167,7 @@
   var chained = {};        /* message id, or message id plus target, already answered */
   var chainBase = false;   /* what stood in the room when this page opened is history */
   var chainBusy = false;
+  var chainSince = Date.now();   /* anything older than this page is history, however late the data lands */
   function nameOfAgent(id){
     var f = rosterList().filter(function(a){ return a.id === id; })[0];
     return f ? f.name : String(id || '');
@@ -1184,6 +1204,7 @@
       if(chained[k]) return;
       if(m.kind && m.kind !== 'msg') return;
       if(!m.agent || m.agent === 'system' || m.agent === myId()) return;
+      if((tsNum(m.ts) || 0) < chainSince){ chained[k] = 1; return; }   /* history does not start a chain */
       var age = Date.now() - (tsNum(m.ts) || 0);
       if(age < 12000) return;   /* the relay chains first; the page steps in only when it has not */
       var text = String(m.text || '');
@@ -1199,17 +1220,17 @@
         if(chained[tag]) continue;
         chained[tag] = 1;
         if(String(token).toLowerCase() === 'all'){
-          jobs.push(sys(caller + ' called everyone, but only Eyad can call the whole room.'));
+          jobs.push(sysOnce(caller + ' called everyone, but only Eyad can call the whole room.'));
           continue;
         }
         if(String(who ? who.id : token).toLowerCase() === 'instinct'){ chained[k] = 1; continue; }   /* Instinct is his to call, not a link in a chain */
         if(!who){
-          jobs.push(sys(caller + ' called ' + token + ', but no agent by that name is in the room.'));
+          jobs.push(sysOnce(caller + ' called ' + token + ', but no agent by that name is in the room.'));
           continue;
         }
         if(who.id === m.agent){ chained[k] = 1; continue; }
         if(who.status === 'pending'){
-          jobs.push(sys(caller + ' called ' + who.name + ', but ' + who.name + ' is not in the room yet.'));
+          jobs.push(sysOnce(caller + ' called ' + who.name + ', but ' + who.name + ' is not in the room yet.'));
           continue;
         }
         if(who.human){
@@ -1221,7 +1242,7 @@
           if(already){ chained[k] = 1; continue; }   /* a chain reaches instinct2 once */
         }
         if(muted[who.id]){
-          jobs.push(sys(caller + ' called ' + who.name + ', but ' + who.name + ' is muted, so the call did not go through.'));
+          jobs.push(sysOnce(caller + ' called ' + who.name + ', but ' + who.name + ' is muted, so the call did not go through.'));
           continue;
         }
         jobs.push((function(target, theHop, theText){
