@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: chain1 -->
+  <!-- room build: chain2 -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -855,22 +855,38 @@
   }
   /* The same refusal about the same step, said twice, is one notice with a count: a chain that
      names an absent agent must not leave a line per attempt in the feed. */
+  var said = {};   /* refusal text -> {n, key, done}: one notice per step, counting the repeats */
   function sysOnce(text){
-    var now = Date.now(), found = null, msgs = state.messages || {};
-    Object.keys(msgs).forEach(function(k){
-      var m = msgs[k];
-      if(!m || m.agent !== 'system') return;
-      var t = String(m.text || '');
-      if(t !== text && t.indexOf(text + ' (') !== 0) return;
-      if(now - (tsNum(m.ts) || 0) > 600000) return;
-      if(!found || (tsNum(m.ts) || 0) > (tsNum(found.m.ts) || 0)) found = { k:k, m:m };
+    var now = Date.now(), s = said[text];
+    if(!s){
+      /* a notice this page did not write may already be in the room from a moment ago */
+      var found = null, msgs = state.messages || {};
+      Object.keys(msgs).forEach(function(k){
+        var m = msgs[k];
+        if(!m || m.agent !== 'system') return;
+        var t = String(m.text || '');
+        if(t !== text && t.indexOf(text + ' (') !== 0) return;
+        if(now - (tsNum(m.ts) || 0) > 600000) return;
+        if(!found || (tsNum(m.ts) || 0) > (tsNum(found.m.ts) || 0)) found = { k:k, m:m };
+      });
+      s = said[text] = { n:0, key:found ? found.k : null };
+      if(found){
+        var hit = String(found.m.text).match(/\((?:\u00d7|x)(\d+)\)$/);
+        s.n = hit ? Number(hit[1]) : 1;
+        s.done = Promise.resolve(found.k);
+      } else {
+        s.n = 1;
+        s.done = sys(text).then(function(res){ s.key = res && res.name; return s.key; });
+        return s.done;
+      }
+    }
+    s.n++;
+    return s.done.then(function(key){
+      if(!key) return null;
+      var line = text + ' (\u00d7' + s.n + ')';
+      if(state.messages && state.messages[key]) state.messages[key].text = line;
+      return write('/messages/' + key + '/text', line, 'PUT').then(function(){ render(); });
     });
-    if(!found) return sys(text);
-    var n = 2, hit = String(found.m.text).match(/\((?:\u00d7|x)(\d+)\)$/);
-    if(hit) n = Number(hit[1]) + 1;
-    var line = text + ' (\u00d7' + n + ')';
-    found.m.text = line;
-    return write('/messages/' + found.k + '/text', line, 'PUT').then(function(){ render(); });
   }
 
   /* ---------- pull ---------- */
