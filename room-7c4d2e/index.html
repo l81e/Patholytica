@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: wave-lines6 -->
+  <!-- room build: states7 -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -479,7 +479,7 @@
     var halfNone = list.filter(function(a){ return a.owner !== 'eyad' && a.owner !== 'pending'; });
     var parts = [];
     if(halfMine.length) parts.push('<div class="gh">Eyad\u2019s agents</div>' + halfMine.map(chip).join(''));
-    if(halfPending.length) parts.push('<div class="gh">instinct2 \u00b7 pending</div>' + halfPending.map(chip).join(''));
+    if(halfPending.length) parts.push('<div class="gh">Owner still pending</div>' + halfPending.map(chip).join(''));
     if(halfNone.length) parts.push('<div class="gh">Unassigned</div>' + halfNone.map(chip).join(''));
     $('chips').innerHTML = parts.join('');
 
@@ -567,6 +567,12 @@
       /* @all is not an agent: a call to the whole room is refused, and no failure line may name it */
       var NOT_AGENT = /^(?:all|everyone|everybody|anyone|anybody|the whole room|whole room|room)$/i;
       function cleanName(n){ return String(n || '').replace(/^[\s@]+/, '').replace(/[\s.,;:!]+$/, '').trim(); }
+      /* a line names an agent by what it is called; the answers are filed under its id */
+      function idOfName(n){
+        var list = rosterList();
+        var f = list.filter(function(a){ return a.name.toLowerCase() === String(n || '').toLowerCase(); })[0];
+        return f ? String(f.id).toLowerCase() : String(n || '').toLowerCase();
+      }
 
       /* who has actually answered: an answer names the call it came from, or lands moments after it */
       var answeredCall = {}, answersBy = {};
@@ -619,7 +625,7 @@
         if(w.names.length < 2) return;    /* a single failure keeps its own line */
         w.ids.forEach(function(id){ collapsed[id] = 1; });
         /* every named agent has since answered: the line says nothing true any more */
-        if(w.names.every(function(n){ return answeredSince(n.toLowerCase(), w.ts); })) return;
+        if(w.names.every(function(n){ return answeredSince(idOfName(n), w.ts); })) return;
         /* one set of names is one line, whatever order it was written in */
         var sig = w.kind + '|' + w.names.map(function(n){ return n.toLowerCase(); }).sort().join(',');
         if(setDone[sig]) return;
@@ -646,9 +652,14 @@
       var html = msgs.map(function(m){
         if(m.kind === 'group'){
           var g = groups[m.gid];
+          /* each call says its own word: the /stop override and the api-or-browser reading belong to that call,
+             not to whichever call happens to sit first in the block */
           var counts = {};
-          g.calls.forEach(function(c){ var s = c.state || 'open'; counts[s] = (counts[s] || 0) + 1; });
-          var summary = Object.keys(counts).map(function(s){ return counts[s] + ' ' + stateWord(s, g.calls[0]); }).join(' \u00b7 ');
+          g.calls.forEach(function(c){
+            var w = stateWord(stoppedCalls[c._id] ? 'stopped' : (c.state || 'open'), c);
+            counts[w] = (counts[w] || 0) + 1;
+          });
+          var summary = Object.keys(counts).map(function(w){ return counts[w] + ' ' + w; }).join(' \u00b7 ');
           var gcaller = (g.by && g.by !== 'you') ? nameOfAgent(g.by) : me.name;
           var gcol = (g.by && g.by !== 'you') ? colour(g.by) : 'var(--gold)';
           var chips = g.calls.map(function(c){
@@ -1322,4 +1333,3 @@
 </script>
 </body>
 </html>
-<!-- probe -->
