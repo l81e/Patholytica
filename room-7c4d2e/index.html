@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-  <!-- room build: chain2 -->
+  <!-- room build: person1 -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <meta name="theme-color" content="#000000">
@@ -457,8 +457,30 @@
   $('lbX').addEventListener('click', function(){ $('lb').classList.remove('on'); $('lbImg').src = ''; });
   $('lb').addEventListener('click', function(ev){ if(ev.target === $('lb')) { $('lb').classList.remove('on'); $('lbImg').src=''; } });
 
+  /* ---------- a person cannot answer, so their call gets the same thirty minutes as a browser lane ---------- */
+  var expiring = {};
+  function expirePersonCalls(){
+    var calls = (state.controls && state.controls.calls) || {};
+    var humans = {};
+    rosterList().forEach(function(a){ if(a.human) humans[a.id] = 1; });
+    var now = Date.now();
+    Object.keys(calls).forEach(function(k){
+      var c = calls[k] || {};
+      var st = c.state || 'open';
+      if(st !== 'open' && st !== 'working') return;
+      if(!humans[c.agent]) return;
+      if(now - (tsNum(c.at) || 0) < 1800000) return;
+      if(expiring[k]) return;
+      expiring[k] = 1;
+      c.state = 'expired';   /* locally first, so the count and the chip agree straight away */
+      write('/controls/calls/' + encodeURIComponent(k) + '/state', 'expired', 'PUT')
+        .catch(function(){ delete expiring[k]; });
+    });
+  }
+
   /* ---------- render ---------- */
   function render(){
+    expirePersonCalls();
     var list = rosterList();
     var muted = mutedMap();
 
